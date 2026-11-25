@@ -1,0 +1,6 @@
+{
+  "name": "Horarios de Aulas · Ingeniería 306",
+  "description": "Cuadrículas diarias de ocupación de aulas sincronizadas en vivo con WebUntis para la Escuela de Ingeniería de Bilbao (Centro 306, UPV/EHU), con calendario intuitivo e impresión por edificio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
