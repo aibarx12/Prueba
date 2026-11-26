@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
+  Layers,
   Printer,
   RefreshCw,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +20,7 @@ import {
   TIME_SLOTS,
   type BuildingId,
   type BuildingSchedule,
+  type PeriodDetail,
   type TimetableResponse,
 } from './shared/rooms';
 import {
@@ -31,8 +35,27 @@ import {
 } from './utils/dateUtils';
 import { CalendarSidebar } from './components/CalendarSidebar';
 import { TimetableGrid } from './components/TimetableGrid';
+import {
+  PrintCenterModal,
+  type PrintJobConfig,
+} from './components/PrintCenterModal';
+import { PrintSheet } from './components/PrintSheet';
 
 type ActiveBuildingFilter = 'ALL' | BuildingId;
+
+function detailMatchesTeacherQuery(
+  detail: PeriodDetail,
+  normalizedTeacher: string
+): boolean {
+  if (!normalizedTeacher) return false;
+  if (normalizeSearchText(detail.teacher).includes(normalizedTeacher)) return true;
+  if (normalizeSearchText(detail.reservedBy).includes(normalizedTeacher)) return true;
+  return (detail.teachers ?? []).some(
+    (t) =>
+      normalizeSearchText(t.fullName).includes(normalizedTeacher) ||
+      normalizeSearchText(t.code).includes(normalizedTeacher)
+  );
+}
 
 const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -61,9 +84,16 @@ export default function App() {
   const [activeBuilding, setActiveBuilding] = useState<ActiveBuildingFilter>('ALL');
   const [roomQuery, setRoomQuery] = useState('');
   const [subjectQuery, setSubjectQuery] = useState('');
+  const [teacherQuery, setTeacherQuery] = useState('');
   const [freeAtSlot, setFreeAtSlot] = useState<number | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false);
+
+  const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [printModalTab, setPrintModalTab] = useState<'buildings' | 'summary'>(
+    'buildings'
+  );
+  const [printJob, setPrintJob] = useState<PrintJobConfig | null>(null);
 
   const [timetable, setTimetable] = useState<TimetableResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -165,34 +195,37 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const triggerPrint = useCallback((target: 'ALL' | BuildingId) => {
-    document.body.setAttribute('data-print-target', target);
+  const executePrintJob = useCallback((config: PrintJobConfig) => {
+    setPrintModalOpen(false);
+    setPrintJob(config);
+    document.body.setAttribute('data-print-mode', 'custom');
 
     const cleanup = () => {
-      document.body.removeAttribute('data-print-target');
+      document.body.removeAttribute('data-print-mode');
+      setPrintJob(null);
       window.removeEventListener('afterprint', cleanup);
     };
     window.addEventListener('afterprint', cleanup);
 
     window.setTimeout(() => {
       window.print();
-    }, 60);
+    }, 80);
   }, []);
 
-  const handlePrintAll = useCallback(() => {
-    if (activeBuilding !== 'ALL') {
-      setActiveBuilding('ALL');
-      window.setTimeout(() => triggerPrint('ALL'), 100);
-    } else {
-      triggerPrint('ALL');
-    }
-  }, [activeBuilding, triggerPrint]);
+  const openPrintModal = useCallback((tab: 'buildings' | 'summary') => {
+    setPrintModalTab(tab);
+    setPrintModalOpen(true);
+  }, []);
 
   const handlePrintBuilding = useCallback(
     (buildingId: BuildingId) => {
-      triggerPrint(buildingId);
+      executePrintJob({
+        mode: 'buildings',
+        buildingIds: [buildingId],
+        pageBreak: false,
+      });
     },
-    [triggerPrint]
+    [executePrintJob]
   );
 
   const weekDays = useMemo(() => {
@@ -224,22 +257,38 @@ export default function App() {
     [subjectQuery]
   );
 
-  // Collect unique scheduled subject names for the selected day to power autocomplete suggestions
-  const availableSubjects = useMemo(() => {
-    if (!timetable) return [];
-    const set = new Set<string>();
+  const normalizedTeacher = useMemo(
+    () => normalizeSearchText(teacherQuery),
+    [teacherQuery]
+  );
+
+  // Collect unique scheduled subject names & teachers for the selected day
+  const { availableSubjects, availableTeachers } = useMemo(() => {
+    if (!timetable) {
+      return { availableSubjects: [] as string[], availableTeachers: [] as string[] };
+    }
+    const subjSet = new Set<string>();
+    const teachSet = new Set<string>();
     for (const b of timetable.buildings) {
       for (const r of b.rooms) {
         for (const list of Object.values(r.slotDetails)) {
           for (const d of list) {
             if (d.subject && d.subject.trim().length > 0) {
-              set.add(d.subject.trim());
+              subjSet.add(d.subject.trim());
+            }
+            for (const t of d.teachers ?? []) {
+              if (t.fullName && t.fullName.trim().length > 0) {
+                teachSet.add(t.fullName.trim());
+              }
             }
           }
         }
       }
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+    return {
+      availableSubjects: Array.from(subjSet).sort((a, b) => a.localeCompare(b, 'es')),
+      availableTeachers: Array.from(teachSet).sort((a, b) => a.localeCompare(b, 'es')),
+    };
   }, [timetable]);
 
   const filteredBuildings: BuildingSchedule[] = useMemo(() => {
@@ -270,6 +319,12 @@ export default function App() {
             );
             if (!hasMatchingSubject) return false;
           }
+          if (normalizedTeacher.length > 0) {
+            const hasMatchingTeacher = Object.values(r.slotDetails).some((list) =>
+              list.some((d) => detailMatchesTeacherQuery(d, normalizedTeacher))
+            );
+            if (!hasMatchingTeacher) return false;
+          }
           return true;
         });
 
@@ -285,31 +340,50 @@ export default function App() {
         };
       })
       .filter((b) => b.rooms.length > 0);
-  }, [timetable, activeBuilding, roomQuery, freeAtSlot, normalizedSubject]);
+  }, [
+    timetable,
+    activeBuilding,
+    roomQuery,
+    freeAtSlot,
+    normalizedSubject,
+    normalizedTeacher,
+  ]);
 
-  const subjectMatchSummary = useMemo(() => {
-    if (normalizedSubject.length === 0) return null;
-    let matchingSlots = 0;
+  const searchMatchSummary = useMemo(() => {
+    if (normalizedSubject.length === 0 && normalizedTeacher.length === 0) {
+      return null;
+    }
+    let subjectSlots = 0;
+    let teacherSlots = 0;
     let matchingRooms = 0;
     for (const b of filteredBuildings) {
       for (const r of b.rooms) {
-        let roomHits = 0;
+        let roomHasHit = false;
         for (const list of Object.values(r.slotDetails)) {
-          const hit = list.some(
-            (d) =>
-              normalizeSearchText(d.subject).includes(normalizedSubject) ||
-              normalizeSearchText(d.group).includes(normalizedSubject)
-          );
-          if (hit) roomHits++;
+          const subjHit =
+            normalizedSubject.length > 0 &&
+            list.some(
+              (d) =>
+                normalizeSearchText(d.subject).includes(normalizedSubject) ||
+                normalizeSearchText(d.group).includes(normalizedSubject)
+            );
+          const teachHit =
+            normalizedTeacher.length > 0 &&
+            list.some((d) => detailMatchesTeacherQuery(d, normalizedTeacher));
+          if (subjHit) {
+            subjectSlots++;
+            roomHasHit = true;
+          }
+          if (teachHit) {
+            teacherSlots++;
+            roomHasHit = true;
+          }
         }
-        if (roomHits > 0) {
-          matchingRooms++;
-          matchingSlots += roomHits;
-        }
+        if (roomHasHit) matchingRooms++;
       }
     }
-    return { matchingSlots, matchingRooms };
-  }, [filteredBuildings, normalizedSubject]);
+    return { subjectSlots, teacherSlots, matchingRooms };
+  }, [filteredBuildings, normalizedSubject, normalizedTeacher]);
 
   const totals = useMemo(() => {
     const roomCount = filteredBuildings.reduce(
@@ -334,65 +408,67 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f3f5f8] text-slate-900">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200/90">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <a
-            href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveBuilding('ALL');
-              setRoomQuery('');
-              setSubjectQuery('');
-              setFreeAtSlot(null);
-            }}
-            className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            Ingeniería 306
-          </a>
-
-          {/* Zone 2: 5 concise single-line section links */}
-          <nav
-            aria-label="Navegación por secciones"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
-          >
-            {BUILDING_GROUPS.map((b) => {
-              const active = activeBuilding === b.id;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() =>
-                    setActiveBuilding((prev) => (prev === b.id ? 'ALL' : b.id))
-                  }
-                  className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'border-red-600 text-slate-950 font-semibold'
-                      : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  {b.isSpecial ? 'Especiales' : b.name}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={handlePrintAll}
-              disabled={!timetable || isLoading}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+    <>
+      <div className="screen-app-shell min-h-screen flex flex-col bg-[#f3f5f8] text-slate-900">
+        {/* Strict 3-Zone Top Bar */}
+        <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200/90">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+            {/* Zone 1: Single-line Brand Wordmark */}
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveBuilding('ALL');
+                setRoomQuery('');
+                setSubjectQuery('');
+                setTeacherQuery('');
+                setFreeAtSlot(null);
+              }}
+              className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Imprimir todo</span>
-            </button>
+              Ingeniería 306
+            </a>
+
+            {/* Zone 2: 5 concise single-line section links */}
+            <nav
+              aria-label="Navegación por secciones"
+              className="hidden md:flex items-center gap-6 text-sm font-medium"
+            >
+              {BUILDING_GROUPS.map((b) => {
+                const active = activeBuilding === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() =>
+                      setActiveBuilding((prev) => (prev === b.id ? 'ALL' : b.id))
+                    }
+                    className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'border-red-600 text-slate-950 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {b.isSpecial ? 'Especiales' : b.name}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Zone 3: Single Primary Action */}
+            <div className="flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => openPrintModal('buildings')}
+                disabled={!timetable || isLoading}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Imprimir</span>
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
       {/* Main Workspace */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row items-start gap-6">
@@ -618,6 +694,12 @@ export default function App() {
                     Asignatura buscada
                   </span>
                 )}
+                {normalizedTeacher.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-blue-300 font-medium">
+                    <span className="inline-block w-3.5 h-3 rounded-[2px] bg-blue-600 ring-1 ring-blue-400/60" />
+                    Profesorado buscado
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5 text-slate-200">
                   <span className="inline-block w-3.5 h-3 rounded-[2px] bg-red-600 ring-1 ring-red-400/50" />
                   Ocupada
@@ -630,111 +712,191 @@ export default function App() {
             </div>
           </section>
 
-          {/* Dedicated Subject Search Bar (Highlights matching hours in green) */}
+          {/* Dedicated Dual Search Bar: Subject (green) & Faculty/Teacher (blue) */}
           <section
-            aria-label="Buscador por nombre de asignatura"
-            className="no-print bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3"
+            aria-label="Buscadores por asignatura y profesorado"
+            className="no-print bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-4 space-y-3"
           >
-            <div className="relative flex-1 min-w-0">
-              <BookOpen
-                className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${
-                  normalizedSubject.length > 0
-                    ? 'text-emerald-600'
-                    : 'text-slate-400'
-                }`}
-              />
-              <input
-                type="text"
-                list="asignaturas-del-dia"
-                value={subjectQuery}
-                onChange={(e) => setSubjectQuery(e.target.value)}
-                placeholder="Buscar por nombre de asignatura o actividad (ej. Cálculo, Física, Álgebra...)"
-                aria-label="Buscar por nombre de asignatura"
-                className={`w-full pl-9 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-400 rounded-xl border transition-colors focus:outline-none focus:ring-2 ${
-                  normalizedSubject.length > 0
-                    ? 'bg-emerald-50/40 border-emerald-300 focus:ring-emerald-600 focus:border-transparent'
-                    : 'bg-slate-50 border-slate-200 focus:bg-white focus:ring-emerald-600 focus:border-transparent'
-                }`}
-              />
-              <datalist id="asignaturas-del-dia">
-                {availableSubjects.map((subj) => (
-                  <option key={subj} value={subj} />
-                ))}
-              </datalist>
-              {subjectQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSubjectQuery('')}
-                  aria-label="Quitar búsqueda de asignatura"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Subject Search */}
+              <div className="relative min-w-0">
+                <BookOpen
+                  className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${
+                    normalizedSubject.length > 0
+                      ? 'text-emerald-600'
+                      : 'text-slate-400'
+                  }`}
+                />
+                <input
+                  type="text"
+                  list="asignaturas-del-dia"
+                  value={subjectQuery}
+                  onChange={(e) => setSubjectQuery(e.target.value)}
+                  placeholder="Buscar por asignatura o actividad (marca en verde)..."
+                  aria-label="Buscar por nombre de asignatura"
+                  className={`w-full pl-9 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-400 rounded-xl border transition-colors focus:outline-none focus:ring-2 ${
+                    normalizedSubject.length > 0
+                      ? 'bg-emerald-50/40 border-emerald-300 focus:ring-emerald-600 focus:border-transparent'
+                      : 'bg-slate-50 border-slate-200 focus:bg-white focus:ring-emerald-600 focus:border-transparent'
+                  }`}
+                />
+                <datalist id="asignaturas-del-dia">
+                  {availableSubjects.map((subj) => (
+                    <option key={subj} value={subj} />
+                  ))}
+                </datalist>
+                {subjectQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSubjectQuery('')}
+                    aria-label="Quitar búsqueda de asignatura"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Teacher Search */}
+              <div className="relative min-w-0">
+                <User
+                  className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${
+                    normalizedTeacher.length > 0
+                      ? 'text-blue-600'
+                      : 'text-slate-400'
+                  }`}
+                />
+                <input
+                  type="text"
+                  list="profesorado-del-dia"
+                  value={teacherQuery}
+                  onChange={(e) => setTeacherQuery(e.target.value)}
+                  placeholder="Buscar por profesorado o código (ej. Apellido, código)..."
+                  aria-label="Buscar por profesorado"
+                  className={`w-full pl-9 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-400 rounded-xl border transition-colors focus:outline-none focus:ring-2 ${
+                    normalizedTeacher.length > 0
+                      ? 'bg-blue-50/40 border-blue-300 focus:ring-blue-600 focus:border-transparent'
+                      : 'bg-slate-50 border-slate-200 focus:bg-white focus:ring-blue-600 focus:border-transparent'
+                  }`}
+                />
+                <datalist id="profesorado-del-dia">
+                  {availableTeachers.map((teacherName) => (
+                    <option key={teacherName} value={teacherName} />
+                  ))}
+                </datalist>
+                {teacherQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setTeacherQuery('')}
+                    aria-label="Quitar búsqueda de profesorado"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {subjectMatchSummary ? (
-              <div className="flex items-center justify-between sm:justify-end gap-3 text-xs shrink-0 tabular-nums">
-                <span className="text-emerald-800 font-medium">
-                  {subjectMatchSummary.matchingSlots}{' '}
-                  {subjectMatchSummary.matchingSlots === 1
-                    ? 'franja en verde'
-                    : 'franjas en verde'}{' '}
-                  · {subjectMatchSummary.matchingRooms}{' '}
-                  {subjectMatchSummary.matchingRooms === 1 ? 'aula' : 'aulas'}
-                </span>
+            {searchMatchSummary && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center gap-3">
+                  {normalizedSubject.length > 0 && (
+                    <span className="text-emerald-800 font-medium">
+                      Asignatura: {searchMatchSummary.subjectSlots}{' '}
+                      {searchMatchSummary.subjectSlots === 1
+                        ? 'franja en verde'
+                        : 'franjas en verde'}
+                    </span>
+                  )}
+                  {normalizedTeacher.length > 0 && (
+                    <span className="text-blue-800 font-medium">
+                      Profesorado: {searchMatchSummary.teacherSlots}{' '}
+                      {searchMatchSummary.teacherSlots === 1
+                        ? 'franja en azul'
+                        : 'franjas en azul'}
+                    </span>
+                  )}
+                  <span className="text-slate-500">
+                    · {searchMatchSummary.matchingRooms}{' '}
+                    {searchMatchSummary.matchingRooms === 1
+                      ? 'aula coincidente'
+                      : 'aulas coincidentes'}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setSubjectQuery('')}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  onClick={() => {
+                    setSubjectQuery('');
+                    setTeacherQuery('');
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Quitar filtro
+                  Quitar filtros
                 </button>
               </div>
-            ) : (
-              <span className="text-xs text-slate-400 shrink-0 hidden md:inline">
-                Las horas coincidentes se marcan en verde
-              </span>
             )}
           </section>
 
-          {/* Clean Workspace Section Switcher (All + 4 Buildings + Reservas Especiales) */}
-          <div className="no-print flex items-center gap-1.5 p-1 bg-white border border-slate-200/90 rounded-xl overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveBuilding('ALL')}
-              className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeBuilding === 'ALL'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-              }`}
-            >
-              Todos ({ALL_TARGET_ROOMS.length})
-            </button>
-            {BUILDING_GROUPS.map((b) => {
-              const active = activeBuilding === b.id;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => setActiveBuilding(b.id)}
-                  className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-red-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  {b.name}{' '}
-                  <span
-                    className={`font-mono tabular-nums ${
-                      active ? 'text-red-100' : 'text-slate-400'
+          {/* Clean Workspace Section Switcher + Custom Print Actions */}
+          <div className="no-print flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 p-1 bg-white border border-slate-200/90 rounded-xl overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => setActiveBuilding('ALL')}
+                className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeBuilding === 'ALL'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                Todos ({ALL_TARGET_ROOMS.length})
+              </button>
+              {BUILDING_GROUPS.map((b) => {
+                const active = activeBuilding === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setActiveBuilding(b.id)}
+                    className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-red-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                     }`}
                   >
-                    ({b.rooms.length})
-                  </span>
-                </button>
-              );
-            })}
+                    {b.name}{' '}
+                    <span
+                      className={`font-mono tabular-nums ${
+                        active ? 'text-red-100' : 'text-slate-400'
+                      }`}
+                    >
+                      ({b.rooms.length})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => openPrintModal('buildings')}
+                disabled={!timetable || isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-slate-500" />
+                <span>Imprimir varios bloques</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openPrintModal('summary')}
+                disabled={!timetable || isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
+                <span>Sumario de aulas</span>
+              </button>
+            </div>
           </div>
 
           {/* Error State */}
@@ -808,6 +970,7 @@ export default function App() {
                   currentSlotIndex={currentSlotIndex}
                   highlightedSlotIndex={freeAtSlot}
                   subjectQuery={subjectQuery}
+                  teacherQuery={teacherQuery}
                   onPrintBuilding={handlePrintBuilding}
                 />
               ))}
@@ -821,9 +984,9 @@ export default function App() {
                 No hay espacios que coincidan con los filtros activos
               </p>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Prueba con otro código de aula, cambia la franja horaria o
-                selecciona todos los apartados para ver los{' '}
-                {ALL_TARGET_ROOMS.length} espacios del centro.
+                Prueba con otro código de aula, asignatura, profesor o cambia la
+                franja horaria para ver los {ALL_TARGET_ROOMS.length} espacios
+                del centro.
               </p>
               <div className="pt-1">
                 <button
@@ -832,6 +995,7 @@ export default function App() {
                     setActiveBuilding('ALL');
                     setRoomQuery('');
                     setSubjectQuery('');
+                    setTeacherQuery('');
                     setFreeAtSlot(null);
                   }}
                   className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
@@ -857,6 +1021,30 @@ export default function App() {
           </span>
         </div>
       </footer>
-    </div>
+      </div>
+
+      {/* Print Center Modal (Multi-block & Custom Classroom Summary) */}
+      {timetable && (
+        <PrintCenterModal
+          isOpen={printModalOpen}
+          onClose={() => setPrintModalOpen(false)}
+          buildings={timetable.buildings}
+          dateIso={timetable.date}
+          initialTab={printModalTab}
+          onExecutePrint={executePrintJob}
+        />
+      )}
+
+      {/* Dedicated A4 Landscape Print Sheet */}
+      {timetable && (
+        <PrintSheet
+          config={printJob}
+          buildings={timetable.buildings}
+          dateIso={timetable.date}
+          subjectQuery={subjectQuery}
+          teacherQuery={teacherQuery}
+        />
+      )}
+    </>
   );
 }

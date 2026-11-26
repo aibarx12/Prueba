@@ -32,6 +32,7 @@ interface TimetableGridProps {
   currentSlotIndex: number | null;
   highlightedSlotIndex: number | null;
   subjectQuery: string;
+  teacherQuery: string;
   onPrintBuilding: (buildingId: BuildingId) => void;
 }
 
@@ -73,18 +74,36 @@ function formatDuration(minutes: number): string {
   return `${h} h ${m} min`;
 }
 
+function matchesTeacher(detail: PeriodDetail, normalizedTeacher: string): boolean {
+  if (!normalizedTeacher) return false;
+  if (normalizeSearchText(detail.teacher).includes(normalizedTeacher)) return true;
+  if (normalizeSearchText(detail.reservedBy).includes(normalizedTeacher)) return true;
+  return (detail.teachers ?? []).some(
+    (t) =>
+      normalizeSearchText(t.fullName).includes(normalizedTeacher) ||
+      normalizeSearchText(t.code).includes(normalizedTeacher)
+  );
+}
+
 export function TimetableGrid({
   building,
   dateIso,
   currentSlotIndex,
   highlightedSlotIndex,
   subjectQuery,
+  teacherQuery,
   onPrintBuilding,
 }: TimetableGridProps) {
   const normalizedSubject = useMemo(
     () => normalizeSearchText(subjectQuery),
     [subjectQuery]
   );
+  const normalizedTeacher = useMemo(
+    () => normalizeSearchText(teacherQuery),
+    [teacherQuery]
+  );
+  const hasActiveSearchHighlight =
+    normalizedSubject.length > 0 || normalizedTeacher.length > 0;
   const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(null);
   const [selectedTeacherId, setSelectedTeacherId] = useState<number | null>(null);
   const [teacherSchedule, setTeacherSchedule] =
@@ -707,6 +726,10 @@ export function TimetableGrid({
                             normalizedSubject
                           )
                       );
+                    const isTeacherMatch =
+                      normalizedTeacher.length > 0 &&
+                      occupied &&
+                      details.some((d) => matchesTeacher(d, normalizedTeacher));
                     const isSelected =
                       selectedCell?.room.code === room.code &&
                       selectedCell?.slotIndex === slot.index;
@@ -724,8 +747,10 @@ export function TimetableGrid({
 
                     const cellColorClass = isSubjectMatch
                       ? 'timetable-slot-subject-match bg-emerald-600 hover:bg-emerald-700 border-emerald-700/40'
+                      : isTeacherMatch
+                      ? 'timetable-slot-teacher-match bg-blue-600 hover:bg-blue-700 border-blue-700/40'
                       : occupied
-                      ? normalizedSubject.length > 0
+                      ? hasActiveSearchHighlight
                         ? 'timetable-slot-occupied bg-red-500/45 hover:bg-red-600/75 border-red-400/40'
                         : 'timetable-slot-occupied bg-red-600 hover:bg-red-700 border-red-700/35'
                       : isHighlighted

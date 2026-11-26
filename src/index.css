@@ -46,7 +46,21 @@
     display: block !important;
   }
 
-  /* When printing a single specific building, hide all non-selected grids */
+  /* Dedicated PrintSheet mode hides interactive workspace and prints only PrintSheet */
+  body[data-print-mode="custom"] .screen-app-shell {
+    display: none !important;
+  }
+
+  body[data-print-mode="custom"] .print-sheet-root {
+    display: block !important;
+  }
+
+  .print-page-break {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  /* Fallback when user triggers browser Ctrl+P directly */
   body[data-print-target="A"] .printable-grid:not([data-building-id="A"]),
   body[data-print-target="B"] .printable-grid:not([data-building-id="B"]),
   body[data-print-target="C"] .printable-grid:not([data-building-id="C"]),
@@ -55,7 +69,6 @@
     display: none !important;
   }
 
-  /* When printing all grids, place each building cleanly on its own landscape page */
   body[data-print-target="ALL"] .printable-grid {
     break-after: page;
     page-break-after: always;
@@ -93,15 +106,16 @@
   }
 
   .timetable-room-col {
-    width: 88px !important;
+    width: 96px !important;
     position: static !important;
     padding-left: 5px !important;
     padding-right: 5px !important;
-    font-size: 9.5px !important;
+    font-size: 9px !important;
   }
 
-  .printable-grid[data-building-id="ESPECIALES"] .timetable-room-col {
-    width: 145px !important;
+  .printable-grid[data-building-id="ESPECIALES"] .timetable-room-col,
+  .timetable-room-col-wide {
+    width: 155px !important;
     font-size: 8.5px !important;
   }
 
@@ -113,6 +127,12 @@
 
   .timetable-slot-subject-match {
     background-color: #059669 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .timetable-slot-teacher-match {
+    background-color: #2563eb !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
