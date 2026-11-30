@@ -10,6 +10,7 @@ import {
   Layers,
   Printer,
   RefreshCw,
+  SlidersHorizontal,
   User,
   X,
 } from 'lucide-react';
@@ -38,8 +39,15 @@ import { TimetableGrid } from './components/TimetableGrid';
 import {
   PrintCenterModal,
   type PrintJobConfig,
+  type PrintModalTab,
 } from './components/PrintCenterModal';
 import { PrintSheet } from './components/PrintSheet';
+import {
+  applyPrintCssVariables,
+  loadPrintStyleOptions,
+  savePrintStyleOptions,
+  type PrintStyleOptions,
+} from './utils/printOptions';
 
 type ActiveBuildingFilter = 'ALL' | BuildingId;
 
@@ -90,10 +98,16 @@ export default function App() {
   const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false);
 
   const [printModalOpen, setPrintModalOpen] = useState(false);
-  const [printModalTab, setPrintModalTab] = useState<'buildings' | 'summary'>(
-    'buildings'
-  );
+  const [printModalTab, setPrintModalTab] = useState<PrintModalTab>('buildings');
   const [printJob, setPrintJob] = useState<PrintJobConfig | null>(null);
+  const [printStyleOptions, setPrintStyleOptions] = useState<PrintStyleOptions>(
+    () => loadPrintStyleOptions()
+  );
+
+  useEffect(() => {
+    applyPrintCssVariables(printStyleOptions);
+    savePrintStyleOptions(printStyleOptions);
+  }, [printStyleOptions]);
 
   const [timetable, setTimetable] = useState<TimetableResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -212,7 +226,7 @@ export default function App() {
     }, 80);
   }, []);
 
-  const openPrintModal = useCallback((tab: 'buildings' | 'summary') => {
+  const openPrintModal = useCallback((tab: PrintModalTab) => {
     setPrintModalTab(tab);
     setPrintModalOpen(true);
   }, []);
@@ -896,6 +910,15 @@ export default function App() {
                 <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
                 <span>Sumario de aulas</span>
               </button>
+              <button
+                type="button"
+                onClick={() => openPrintModal('style')}
+                disabled={!timetable || isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                <span>Formato impresión</span>
+              </button>
             </div>
           </div>
 
@@ -1023,7 +1046,7 @@ export default function App() {
       </footer>
       </div>
 
-      {/* Print Center Modal (Multi-block & Custom Classroom Summary) */}
+      {/* Print Center Modal (Multi-block, Custom Classroom Summary & Print Format) */}
       {timetable && (
         <PrintCenterModal
           isOpen={printModalOpen}
@@ -1031,6 +1054,10 @@ export default function App() {
           buildings={timetable.buildings}
           dateIso={timetable.date}
           initialTab={printModalTab}
+          styleOptions={printStyleOptions}
+          onStyleOptionsChange={setPrintStyleOptions}
+          subjectQuery={subjectQuery}
+          teacherQuery={teacherQuery}
           onExecutePrint={executePrintJob}
         />
       )}
