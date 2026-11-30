@@ -33,7 +33,6 @@ export type PrintJobConfig =
   | {
       mode: 'custom-summary';
       roomCodes: string[];
-      includeDetails: boolean;
     };
 
 export type PrintModalTab = 'buildings' | 'summary' | 'style';
@@ -103,20 +102,10 @@ export function PrintCenterModal({
     BuildingId | 'ALL_SELECTED'
   >('ALL_SELECTED');
 
-  const [selectedRooms, setSelectedRooms] = useState<Set<string>>(() => {
-    const initial = new Set<string>();
-    for (const b of buildings) {
-      for (const r of b.rooms) {
-        if (r.occupiedSlotCount > 0) initial.add(r.code);
-      }
-    }
-    if (initial.size === 0 && buildings[0]) {
-      for (const r of buildings[0].rooms) initial.add(r.code);
-    }
-    return initial;
-  });
+  const [selectedRooms, setSelectedRooms] = useState<Set<string>>(
+    () => new Set<string>()
+  );
   const [roomSearch, setRoomSearch] = useState('');
-  const [includeDetails, setIncludeDetails] = useState(true);
 
   useEffect(() => {
     if (isOpen) {
@@ -204,14 +193,12 @@ export function PrintCenterModal({
     return {
       mode: 'custom-summary',
       roomCodes: orderedSelectedRoomCodes,
-      includeDetails,
     };
   }, [
     lastContentTab,
     orderedSelectedBuildingIds,
     orderedSelectedRoomCodes,
     pageBreak,
-    includeDetails,
     previewBuildingFilter,
   ]);
 
@@ -284,7 +271,6 @@ export function PrintCenterModal({
     onExecutePrint({
       mode: 'custom-summary',
       roomCodes: orderedCodes,
-      includeDetails,
     });
   };
 
@@ -477,6 +463,26 @@ export function PrintCenterModal({
 
           {activeTab === 'summary' && (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-600">
+                  Marca las aulas que deseas reunir en un único cuadrante de
+                  impresión (08:00–20:30):
+                </p>
+                {selectedRooms.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLastContentTab('summary');
+                      setActiveTab('style');
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:text-red-800 underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Ver vista previa del cuadrante</span>
+                  </button>
+                )}
+              </div>
+
               {/* Summary Controls Bar */}
               <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                 <div className="relative flex-1 min-w-0">
@@ -602,24 +608,6 @@ export function PrintCenterModal({
                   })
                 )}
               </div>
-
-              <label className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100 cursor-pointer">
-                <div>
-                  <span className="text-xs font-medium text-slate-800 block">
-                    Incluir tabla resumen con asignaturas, horarios y profesorado
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    Añade debajo de la cuadrícula un listado limpio con cada clase
-                    o reserva de las aulas elegidas.
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={includeDetails}
-                  onChange={(e) => setIncludeDetails(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
-                />
-              </label>
             </div>
           )}
 

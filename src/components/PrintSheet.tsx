@@ -16,15 +16,6 @@ interface PrintSheetProps {
   teacherQuery: string;
 }
 
-interface UniqueRoomBlock {
-  startLabel: string;
-  endLabel: string;
-  subject: string;
-  teacher: string;
-  group: string;
-  lessonType: string;
-}
-
 function detailMatchesTeacher(detail: PeriodDetail, normalizedTeacher: string): boolean {
   if (!normalizedTeacher) return false;
   if (normalizeSearchText(detail.teacher).includes(normalizedTeacher)) return true;
@@ -41,29 +32,6 @@ function detailMatchesSubject(detail: PeriodDetail, normalizedSubject: string): 
   return (
     normalizeSearchText(detail.subject).includes(normalizedSubject) ||
     normalizeSearchText(detail.group).includes(normalizedSubject)
-  );
-}
-
-function extractRoomDailyBlocks(room: RoomDaySchedule): UniqueRoomBlock[] {
-  const seen = new Map<string, UniqueRoomBlock>();
-  for (const slot of TIME_SLOTS) {
-    const details = room.slotDetails[slot.index] ?? [];
-    for (const d of details) {
-      const key = `${d.blockStartLabel}|${d.blockEndLabel}|${d.subject}|${d.teacher}|${d.group}`;
-      if (!seen.has(key)) {
-        seen.set(key, {
-          startLabel: d.blockStartLabel,
-          endLabel: d.blockEndLabel,
-          subject: d.subject,
-          teacher: d.teacher || d.reservedBy || '—',
-          group: d.group,
-          lessonType: d.lessonType,
-        });
-      }
-    }
-  }
-  return Array.from(seen.values()).sort((a, b) =>
-    a.startLabel.localeCompare(b.startLabel)
   );
 }
 
@@ -278,7 +246,7 @@ export function PrintDocumentContent({
     );
   }
 
-  // Custom Summary Mode: Unified Grid + Optional Detailed Breakdown of Selected Rooms
+  // Custom Summary Mode: Unified Timetable Quadrant of Selected Rooms
   const codeSet = new Set(config.roomCodes);
   const selectedEntries: Array<{ buildingName: string; room: RoomDaySchedule }> = [];
   let hasSpecialRoom = false;
@@ -410,85 +378,8 @@ export function PrintDocumentContent({
               Franja libre
             </span>
           </div>
-          <span className="tabular-nums">Sumario personalizado · Centro 306</span>
+          <span className="tabular-nums">Cuadrante personalizado · Centro 306</span>
         </div>
-
-        {/* Optional Detailed Schedule Table per Selected Room */}
-        {config.includeDetails && (
-          <div className="mt-5 pt-3 border-t border-slate-300">
-            <h3 className="print-sheet-title font-bold text-slate-900 mb-2">
-              Desglose horario de aulas seleccionadas ({dateHeader})
-            </h3>
-            <table className="print-detail-table w-full border-collapse">
-              <thead>
-                <tr className="bg-slate-100 text-slate-700">
-                  <th className="border border-slate-300 px-2 py-1.5 text-left w-[135px]">
-                    Aula
-                  </th>
-                  <th className="border border-slate-300 px-2 py-1.5 text-left w-[86px]">
-                    Horario
-                  </th>
-                  <th className="border border-slate-300 px-2 py-1.5 text-left">
-                    Asignatura / Actividad
-                  </th>
-                  <th className="border border-slate-300 px-2 py-1.5 text-left w-[180px]">
-                    Profesorado / Responsable
-                  </th>
-                  <th className="border border-slate-300 px-2 py-1.5 text-left w-[195px]">
-                    Grupo / Titulación
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {selectedEntries.flatMap(({ buildingName, room }) => {
-                  const blocks = extractRoomDailyBlocks(room);
-                  if (blocks.length === 0) {
-                    return [
-                      <tr key={`${room.code}-free`}>
-                        <td className="border border-slate-300 px-2 py-1.5 font-medium text-slate-800">
-                          {room.code}{' '}
-                          <span className="text-slate-400">({buildingName})</span>
-                        </td>
-                        <td
-                          colSpan={4}
-                          className="border border-slate-300 px-2 py-1.5 text-slate-500 italic"
-                        >
-                          Sin ocupación registrada en esta fecha (libre toda la jornada)
-                        </td>
-                      </tr>,
-                    ];
-                  }
-                  return blocks.map((blk, i) => (
-                    <tr key={`${room.code}-${blk.startLabel}-${i}`}>
-                      <td className="border border-slate-300 px-2 py-1.5 font-medium text-slate-800">
-                        {i === 0 ? (
-                          <>
-                            {room.code}{' '}
-                            <span className="text-slate-400">({buildingName})</span>
-                          </>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 tabular-nums text-slate-800 whitespace-nowrap">
-                        {blk.startLabel}–{blk.endLabel}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-slate-900 font-medium">
-                        {blk.subject}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-slate-700">
-                        {blk.teacher}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-slate-600">
-                        {blk.group || blk.lessonType}
-                      </td>
-                    </tr>
-                  ));
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
       </section>
   );
 
@@ -497,9 +388,8 @@ export function PrintDocumentContent({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 px-1 tabular-nums">
           <span>
-            Sumario personalizado · {selectedEntries.length}{' '}
+            Cuadrante de aulas seleccionadas · {selectedEntries.length}{' '}
             {selectedEntries.length === 1 ? 'aula' : 'aulas'}
-            {config.includeDetails ? ' + desglose horario' : ''}
           </span>
           <span>A4 horizontal</span>
         </div>
