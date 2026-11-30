@@ -230,6 +230,7 @@ export interface TimetableResponse {
   fetchedAt: string;
   lastImportTimestamp: number | null;
   cached: boolean;
+  staleFallback?: boolean;
   syncedRooms: number;
   totalRooms: number;
   failedRooms: number;

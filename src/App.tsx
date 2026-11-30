@@ -114,12 +114,14 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const todayIso = useMemo(() => getTodayMadridIso(), []);
+  const [todayIso, setTodayIso] = useState<string>(() => getTodayMadridIso());
 
   const [nowMinutes, setNowMinutes] = useState<number>(() => getMadridNowMinutes());
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowMinutes(getMadridNowMinutes());
+      const latestToday = getTodayMadridIso();
+      setTodayIso((prev) => (prev === latestToday ? prev : latestToday));
     }, 60_000);
     return () => window.clearInterval(id);
   }, []);
@@ -153,13 +155,24 @@ export default function App() {
       if (force) qs.set('force', '1');
       const res = await fetch(`/api/timetable?${qs.toString()}`, {
         signal: controller.signal,
+        cache: 'no-store',
       });
 
       const data = (await res.json()) as TimetableResponse & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || `Error HTTP ${res.status}`);
       }
+      if (data.syncedRooms === 0) {
+        throw new Error(
+          'WebUntis devolvió 0 aulas sincronizadas. Pulsa «Reintentar» para recargar la sesión.'
+        );
+      }
       setTimetable(data);
+      if (data.staleFallback) {
+        setErrorMsg(
+          'WebUntis no respondió temporalmente; se muestra la última copia válida sincronizada.'
+        );
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setErrorMsg(
@@ -687,16 +700,26 @@ export default function App() {
                   ·
                 </span>
                 <span>{totals.pct}% ocupación diaria</span>
-                {timetable && !errorMsg && (
+                {timetable && (
                   <>
                     <span className="text-white/30" aria-hidden="true">
                       ·
                     </span>
-                    <span className="inline-flex items-center gap-1 text-emerald-300 font-mono">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {timetable.syncedRooms}/{timetable.totalRooms} WebUntis{' '}
-                      {formatSyncTime(timetable.fetchedAt)}
-                    </span>
+                    {timetable.syncedRooms === timetable.totalRooms &&
+                    !timetable.staleFallback &&
+                    !errorMsg ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-300 font-mono">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {timetable.syncedRooms}/{timetable.totalRooms} WebUntis{' '}
+                        {formatSyncTime(timetable.fetchedAt)}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-amber-300 font-mono">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        {timetable.syncedRooms}/{timetable.totalRooms} WebUntis{' '}
+                        {formatSyncTime(timetable.fetchedAt)}
+                      </span>
+                    )}
                   </>
                 )}
               </div>
