@@ -222,22 +222,34 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const executePrintJob = useCallback((config: PrintJobConfig) => {
-    setPrintModalOpen(false);
-    setPrintJob(config);
-    document.body.setAttribute('data-print-mode', 'custom');
+  const executePrintJob = useCallback(
+    (config: PrintJobConfig) => {
+      applyPrintCssVariables(printStyleOptions);
+      setPrintModalOpen(false);
+      setPrintJob(config);
+      document.body.setAttribute('data-print-mode', 'custom');
 
-    const cleanup = () => {
-      document.body.removeAttribute('data-print-mode');
-      setPrintJob(null);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
+      const cleanup = () => {
+        document.body.removeAttribute('data-print-mode');
+        setPrintJob(null);
+      };
+      window.addEventListener('afterprint', cleanup, { once: true });
 
-    window.setTimeout(() => {
-      window.print();
-    }, 80);
-  }, []);
+      const readyPromise =
+        typeof document !== 'undefined' && document.fonts?.ready
+          ? document.fonts.ready.catch(() => undefined)
+          : Promise.resolve();
+
+      readyPromise.then(() => {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            window.print();
+          });
+        });
+      });
+    },
+    [printStyleOptions]
+  );
 
   const openPrintModal = useCallback((tab: PrintModalTab) => {
     setPrintModalTab(tab);
@@ -1062,8 +1074,13 @@ export default function App() {
             {SCHOOL_INFO.centerCode})
           </span>
           <span>
-            Sincronización en vivo con ehu.webuntis.com · Impresión en A4
-            horizontal
+            Sincronización en vivo con ehu.webuntis.com · Impresión{' '}
+            {printStyleOptions.paperSize === 'letter'
+              ? 'Carta'
+              : printStyleOptions.paperSize}{' '}
+            {printStyleOptions.orientation === 'landscape'
+              ? 'horizontal'
+              : 'vertical'}
           </span>
         </div>
       </footer>
@@ -1085,7 +1102,7 @@ export default function App() {
         />
       )}
 
-      {/* Dedicated A4 Landscape Print Sheet */}
+      {/* Dedicated Configured Print Sheet */}
       {timetable && (
         <PrintSheet
           config={printJob}
@@ -1093,6 +1110,7 @@ export default function App() {
           dateIso={timetable.date}
           subjectQuery={subjectQuery}
           teacherQuery={teacherQuery}
+          styleOptions={printStyleOptions}
         />
       )}
     </>

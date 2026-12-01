@@ -6,6 +6,10 @@ import {
   type RoomDaySchedule,
 } from '../shared/rooms';
 import { formatWebUntisHeaderDate, normalizeSearchText } from '../utils/dateUtils';
+import {
+  DEFAULT_PRINT_STYLE_OPTIONS,
+  type PrintStyleOptions,
+} from '../utils/printOptions';
 import type { PrintJobConfig } from './PrintCenterModal';
 
 interface PrintSheetProps {
@@ -14,6 +18,7 @@ interface PrintSheetProps {
   dateIso: string;
   subjectQuery: string;
   teacherQuery: string;
+  styleOptions?: PrintStyleOptions;
 }
 
 function detailMatchesTeacher(detail: PeriodDetail, normalizedTeacher: string): boolean {
@@ -45,6 +50,7 @@ export function PrintDocumentContent({
   dateIso,
   subjectQuery,
   teacherQuery,
+  styleOptions = DEFAULT_PRINT_STYLE_OPTIONS,
   isPreview = false,
 }: PrintDocumentContentProps) {
   if (!config) return null;
@@ -52,6 +58,9 @@ export function PrintDocumentContent({
   const dateHeader = formatWebUntisHeaderDate(dateIso);
   const normalizedSubject = normalizeSearchText(subjectQuery);
   const normalizedTeacher = normalizeSearchText(teacherQuery);
+  const paperLabel = `${styleOptions.paperSize === 'letter' ? 'Carta' : styleOptions.paperSize} ${
+    styleOptions.orientation === 'landscape' ? 'horizontal' : 'vertical'
+  } · ${styleOptions.scalePct}%`;
 
   const renderSlotClass = (room: RoomDaySchedule, slotIdx: number): string => {
     const occupied = room.occupiedSlots[slotIdx];
@@ -93,22 +102,24 @@ export function PrintDocumentContent({
                 : ''
           }`}
         >
-          <div className="mb-2 pb-1.5 border-b border-slate-400 flex items-baseline justify-between gap-4">
-            <div>
-              <h2 className="print-sheet-title font-bold text-slate-900">
-                {SCHOOL_INFO.university} · {SCHOOL_INFO.name} (Centro{' '}
-                {SCHOOL_INFO.centerCode}) — {building.name}
-              </h2>
-              <p className="print-sheet-subtitle text-slate-600">
-                {building.subtitle} · {building.rooms.length}{' '}
-                {building.isSpecial ? 'espacios' : 'aulas'} · Fuente:
-                ehu.webuntis.com
-              </p>
+          {styleOptions.showHeader && (
+            <div className="mb-2 pb-1.5 border-b border-slate-400 flex items-baseline justify-between gap-4">
+              <div>
+                <h2 className="print-sheet-title font-bold text-slate-900">
+                  {SCHOOL_INFO.university} · {SCHOOL_INFO.name} (Centro{' '}
+                  {SCHOOL_INFO.centerCode}) — {building.name}
+                </h2>
+                <p className="print-sheet-subtitle text-slate-600">
+                  {building.subtitle} · {building.rooms.length}{' '}
+                  {building.isSpecial ? 'espacios' : 'aulas'} · Fuente:
+                  ehu.webuntis.com
+                </p>
+              </div>
+              <div className="print-sheet-title text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                {dateHeader}
+              </div>
             </div>
-            <div className="print-sheet-title text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-              {dateHeader}
-            </div>
-          </div>
+          )}
 
           <table className="timetable-table w-full border-collapse table-fixed">
             <thead>
@@ -165,33 +176,35 @@ export function PrintDocumentContent({
             </tbody>
           </table>
 
-          <div className="print-sheet-subtitle mt-2 flex items-center justify-between text-slate-600">
-            <div className="flex items-center gap-4">
-              {normalizedSubject && (
+          {styleOptions.showLegend && (
+            <div className="print-sheet-subtitle mt-2 flex items-center justify-between text-slate-600">
+              <div className="flex items-center gap-4">
+                {normalizedSubject && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block w-3.5 h-3 border border-emerald-700 timetable-slot-subject-match" />
+                    Asignatura: {subjectQuery}
+                  </span>
+                )}
+                {normalizedTeacher && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block w-3.5 h-3 border border-blue-700 timetable-slot-teacher-match" />
+                    Profesorado: {teacherQuery}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 h-3 border border-emerald-700 timetable-slot-subject-match" />
-                  Asignatura: {subjectQuery}
+                  <span className="inline-block w-3.5 h-3 border border-red-700 timetable-slot-occupied" />
+                  Franja ocupada
                 </span>
-              )}
-              {normalizedTeacher && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 h-3 border border-blue-700 timetable-slot-teacher-match" />
-                  Profesorado: {teacherQuery}
+                  <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
+                  Franja libre
                 </span>
-              )}
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-3.5 h-3 border border-red-700 timetable-slot-occupied" />
-                Franja ocupada
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
-                Franja libre
+              </div>
+              <span className="tabular-nums">
+                Horario 08:00–21:00 · Centro 306
               </span>
             </div>
-            <span className="tabular-nums">
-              Horario 08:00–21:00 · Centro 306
-            </span>
-          </div>
+          )}
         </section>
       );
     };
@@ -207,10 +220,12 @@ export function PrintDocumentContent({
                     Página {idx + 1} de {targetBuildings.length} ·{' '}
                     {building.name}
                   </span>
-                  <span>A4 horizontal</span>
+                  <span>{paperLabel}</span>
                 </div>
                 <div className="print-preview-paper">
-                  {renderBuildingSection(building, idx)}
+                  <div className="print-preview-paper-scaled">
+                    {renderBuildingSection(building, idx)}
+                  </div>
                 </div>
               </div>
             ))}
@@ -226,12 +241,14 @@ export function PrintDocumentContent({
               {targetBuildings.length === 1 ? 'bloque' : 'bloques'} sin salto de
               página
             </span>
-            <span>A4 horizontal</span>
+            <span>{paperLabel}</span>
           </div>
           <div className="print-preview-paper">
-            {targetBuildings.map((building, idx) =>
-              renderBuildingSection(building, idx)
-            )}
+            <div className="print-preview-paper-scaled">
+              {targetBuildings.map((building, idx) =>
+                renderBuildingSection(building, idx)
+              )}
+            </div>
           </div>
         </div>
       );
@@ -274,12 +291,13 @@ export function PrintDocumentContent({
 
   const summarySection = (
     <section className="print-sheet-section">
-      <div className="mb-2.5 pb-1.5 border-b border-slate-400 flex items-baseline justify-between gap-4">
-        <div>
-          <h2 className="print-sheet-title font-bold text-slate-900">
-            {SCHOOL_INFO.university} · {SCHOOL_INFO.name} (Centro{' '}
-            {SCHOOL_INFO.centerCode}) — Sumario de Aulas Seleccionadas
-          </h2>
+      {styleOptions.showHeader && (
+        <div className="mb-2.5 pb-1.5 border-b border-slate-400 flex items-baseline justify-between gap-4">
+          <div>
+            <h2 className="print-sheet-title font-bold text-slate-900">
+              {SCHOOL_INFO.university} · {SCHOOL_INFO.name} (Centro{' '}
+              {SCHOOL_INFO.centerCode}) — Sumario de Aulas Seleccionadas
+            </h2>
             <p className="print-sheet-subtitle text-slate-600">
               {selectedEntries.length}{' '}
               {selectedEntries.length === 1
@@ -293,6 +311,7 @@ export function PrintDocumentContent({
             {dateHeader}
           </div>
         </div>
+      )}
 
         {/* Unified Custom Matrix */}
         <table className="timetable-table w-full border-collapse table-fixed">
@@ -355,31 +374,33 @@ export function PrintDocumentContent({
           </tbody>
         </table>
 
-        <div className="print-sheet-subtitle mt-2 flex items-center justify-between text-slate-600">
-          <div className="flex items-center gap-4">
-            {normalizedSubject && (
+        {styleOptions.showLegend && (
+          <div className="print-sheet-subtitle mt-2 flex items-center justify-between text-slate-600">
+            <div className="flex items-center gap-4">
+              {normalizedSubject && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block w-3.5 h-3 border border-emerald-700 timetable-slot-subject-match" />
+                  Asignatura: {subjectQuery}
+                </span>
+              )}
+              {normalizedTeacher && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block w-3.5 h-3 border border-blue-700 timetable-slot-teacher-match" />
+                  Profesorado: {teacherQuery}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-3.5 h-3 border border-emerald-700 timetable-slot-subject-match" />
-                Asignatura: {subjectQuery}
+                <span className="inline-block w-3.5 h-3 border border-red-700 timetable-slot-occupied" />
+                Franja ocupada
               </span>
-            )}
-            {normalizedTeacher && (
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-3.5 h-3 border border-blue-700 timetable-slot-teacher-match" />
-                Profesorado: {teacherQuery}
+                <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
+                Franja libre
               </span>
-            )}
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block w-3.5 h-3 border border-red-700 timetable-slot-occupied" />
-              Franja ocupada
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
-              Franja libre
-            </span>
+            </div>
+            <span className="tabular-nums">Cuadrante personalizado · Centro 306</span>
           </div>
-          <span className="tabular-nums">Cuadrante personalizado · Centro 306</span>
-        </div>
+        )}
       </section>
   );
 
@@ -391,9 +412,11 @@ export function PrintDocumentContent({
             Cuadrante de aulas seleccionadas · {selectedEntries.length}{' '}
             {selectedEntries.length === 1 ? 'aula' : 'aulas'}
           </span>
-          <span>A4 horizontal</span>
+          <span>{paperLabel}</span>
         </div>
-        <div className="print-preview-paper">{summarySection}</div>
+        <div className="print-preview-paper">
+          <div className="print-preview-paper-scaled">{summarySection}</div>
+        </div>
       </div>
     );
   }

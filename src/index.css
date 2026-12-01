@@ -16,6 +16,10 @@
   --print-cell-height: 22px;
   --print-room-col-width: 112px;
   --print-room-col-wide-width: 160px;
+  --print-scale: 1;
+  --print-cell-border: 1px solid #64748b;
+  --print-paper-width: 1040px;
+  --print-preview-padding: 24px 28px;
 }
 
 @layer base {
@@ -52,21 +56,29 @@
   font-family: Georgia, "Times New Roman", Times, serif;
 }
 
-/* Faithful A4 Landscape Print Preview Stage inside PrintCenterModal */
+/* Faithful Paper Print Preview Stage inside PrintCenterModal */
 .print-preview-stage {
   font-family: var(--print-font-family);
   color: #0f172a;
 }
 
+.print-preview-stage * {
+  font-family: var(--print-font-family) !important;
+}
+
 .print-preview-paper {
-  width: 1040px;
+  width: var(--print-paper-width);
   background-color: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 4px;
-  padding: 24px 28px;
+  padding: var(--print-preview-padding);
   box-shadow:
     0 10px 25px -8px rgba(15, 23, 42, 0.16),
     0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.print-preview-paper-scaled {
+  zoom: var(--print-scale);
 }
 
 .print-preview-zoom-65 {
@@ -86,18 +98,15 @@
 }
 
 .print-preview-stage .print-sheet-title {
-  font-family: var(--print-font-family);
   font-size: var(--print-title-size);
   line-height: 1.25;
 }
 
 .print-preview-stage .print-sheet-subtitle {
-  font-family: var(--print-font-family);
   font-size: var(--print-subtitle-size);
 }
 
 .print-preview-stage .print-detail-table {
-  font-family: var(--print-font-family);
   font-size: var(--print-detail-size);
 }
 
@@ -105,22 +114,26 @@
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  font-family: var(--print-font-family);
   font-size: var(--print-time-size);
 }
 
 .print-preview-stage .timetable-table th,
 .print-preview-stage .timetable-table td {
-  border: 1px solid #94a3b8;
-  padding: 2px 1px;
+  border: var(--print-cell-border);
+  padding: 1px 2px;
+  line-height: 1.1;
+}
+
+.print-preview-stage .timetable-table tbody tr {
+  height: var(--print-cell-height);
 }
 
 .print-preview-stage .timetable-room-col {
   width: var(--print-room-col-width);
   padding-left: 6px;
   padding-right: 6px;
-  font-family: var(--print-font-family);
   font-size: var(--print-font-size);
+  line-height: 1.1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -132,6 +145,7 @@
 
 .print-preview-stage .print-slot-cell {
   height: var(--print-cell-height);
+  padding: 0 !important;
 }
 
 .print-preview-stage .timetable-slot-occupied {
@@ -150,13 +164,22 @@
   background-color: #ffffff;
 }
 
+html[data-print-color-mode="grayscale"] .print-preview-stage .timetable-slot-occupied {
+  background-color: #334155;
+}
+
+html[data-print-color-mode="grayscale"] .print-preview-stage .timetable-slot-subject-match {
+  background-color: #0f172a;
+  box-shadow: inset 0 0 0 2px #cbd5e1;
+}
+
+html[data-print-color-mode="grayscale"] .print-preview-stage .timetable-slot-teacher-match {
+  background-color: #64748b;
+  box-shadow: inset 0 0 0 2px #0f172a;
+}
+
 /* Precision Print Styling for Individual, Multi-Block, and Summary Grids */
 @media print {
-  @page {
-    size: A4 landscape;
-    margin: 8mm 10mm;
-  }
-
   html,
   body {
     background: #ffffff !important;
@@ -182,6 +205,12 @@
   body[data-print-mode="custom"] .print-sheet-root {
     display: block !important;
     font-family: var(--print-font-family) !important;
+    zoom: var(--print-scale);
+  }
+
+  .print-sheet-root *,
+  .printable-grid * {
+    font-family: var(--print-font-family) !important;
   }
 
   .print-page-break {
@@ -190,38 +219,16 @@
   }
 
   .print-sheet-title {
-    font-family: var(--print-font-family) !important;
     font-size: var(--print-title-size) !important;
     line-height: 1.25 !important;
   }
 
   .print-sheet-subtitle {
-    font-family: var(--print-font-family) !important;
     font-size: var(--print-subtitle-size) !important;
   }
 
   .print-detail-table {
-    font-family: var(--print-font-family) !important;
     font-size: var(--print-detail-size) !important;
-  }
-
-  /* Fallback when user triggers browser Ctrl+P directly */
-  body[data-print-target="A"] .printable-grid:not([data-building-id="A"]),
-  body[data-print-target="B"] .printable-grid:not([data-building-id="B"]),
-  body[data-print-target="C"] .printable-grid:not([data-building-id="C"]),
-  body[data-print-target="G"] .printable-grid:not([data-building-id="G"]),
-  body[data-print-target="ESPECIALES"] .printable-grid:not([data-building-id="ESPECIALES"]) {
-    display: none !important;
-  }
-
-  body[data-print-target="ALL"] .printable-grid {
-    break-after: page;
-    page-break-after: always;
-  }
-
-  body[data-print-target="ALL"] .printable-grid:last-of-type {
-    break-after: auto;
-    page-break-after: auto;
   }
 
   .printable-grid {
@@ -231,6 +238,7 @@
     padding: 0 !important;
     width: 100% !important;
     overflow: visible !important;
+    zoom: var(--print-scale);
   }
 
   .timetable-scroll-wrap {
@@ -239,16 +247,21 @@
 
   .timetable-table {
     width: 100% !important;
+    min-width: 0 !important;
     table-layout: fixed !important;
     border-collapse: collapse !important;
-    font-family: var(--print-font-family) !important;
     font-size: var(--print-time-size) !important;
   }
 
   .timetable-table th,
   .timetable-table td {
-    border: 1px solid #94a3b8 !important;
-    padding: 2px 1px !important;
+    border: var(--print-cell-border) !important;
+    padding: 1px 2px !important;
+    line-height: 1.1 !important;
+  }
+
+  .timetable-table tbody tr {
+    height: var(--print-cell-height) !important;
   }
 
   .timetable-room-col {
@@ -256,8 +269,8 @@
     position: static !important;
     padding-left: 6px !important;
     padding-right: 6px !important;
-    font-family: var(--print-font-family) !important;
     font-size: var(--print-font-size) !important;
+    line-height: 1.1 !important;
   }
 
   .printable-grid[data-building-id="ESPECIALES"] .timetable-room-col,
@@ -268,6 +281,7 @@
 
   .print-slot-cell {
     height: var(--print-cell-height) !important;
+    padding: 0 !important;
   }
 
   .timetable-slot-occupied {
@@ -291,4 +305,25 @@
   .timetable-slot-free {
     background-color: #ffffff !important;
   }
+
+  html[data-print-color-mode="grayscale"] .timetable-slot-occupied {
+    background-color: #334155 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html[data-print-color-mode="grayscale"] .timetable-slot-subject-match {
+    background-color: #0f172a !important;
+    box-shadow: inset 0 0 0 2px #cbd5e1 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html[data-print-color-mode="grayscale"] .timetable-slot-teacher-match {
+    background-color: #64748b !important;
+    box-shadow: inset 0 0 0 2px #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
 }
+

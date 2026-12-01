@@ -18,8 +18,13 @@ import {
 import { formatWebUntisHeaderDate, normalizeSearchText } from '../utils/dateUtils';
 import {
   DEFAULT_PRINT_STYLE_OPTIONS,
+  GRID_BORDER_COLORS,
+  MARGIN_PRESETS,
   PRINT_FONT_OPTIONS,
   getFontOption,
+  type PrintGridBorder,
+  type PrintMarginPreset,
+  type PrintPaperSize,
   type PrintStyleOptions,
 } from '../utils/printOptions';
 import { PrintDocumentContent } from './PrintSheet';
@@ -54,15 +59,17 @@ const FONT_SIZE_PRESETS = [
   { label: 'Pequeña', value: 8 },
   { label: 'Normal', value: 9.5 },
   { label: 'Grande', value: 11.5 },
-  { label: 'Muy grande', value: 13 },
+  { label: 'Muy grande', value: 13.5 },
 ] as const;
 
 const CELL_HEIGHT_PRESETS = [
   { label: 'Compacto', value: 16 },
   { label: 'Estándar', value: 22 },
   { label: 'Amplio', value: 30 },
-  { label: 'Extra grande', value: 38 },
+  { label: 'Extra', value: 40 },
 ] as const;
+
+const SCALE_PRESETS = [75, 90, 100, 115] as const;
 
 type PreviewZoom = '65' | '80' | '100' | '120';
 
@@ -612,27 +619,179 @@ export function PrintCenterModal({
           )}
 
           {activeTab === 'style' && (
-            <div className="grid grid-cols-1 lg:grid-cols-[330px_1fr] gap-5 items-start">
-              {/* Left Column: Typography & Sizing Controls */}
-              <div className="space-y-4">
-                {/* Font Family Selector */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-800">
-                      Formato de letra
-                    </label>
+            <div className="grid grid-cols-1 lg:grid-cols-[350px_1fr] gap-5 items-start">
+              {/* Left Column: Complete Real Print Configuration */}
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Configuración de página y formato
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStyleOptionsChange(DEFAULT_PRINT_STYLE_OPTIONS)
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Restablecer</span>
+                  </button>
+                </div>
+
+                {/* Page Setup: Orientation, Paper Size, Margins */}
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-800">
+                    Papel, orientación y márgenes
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
-                        onStyleOptionsChange(DEFAULT_PRINT_STYLE_OPTIONS)
+                        onStyleOptionsChange({
+                          ...styleOptions,
+                          orientation: 'landscape',
+                        })
                       }
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                      className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                        styleOptions.orientation === 'landscape'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Restablecer</span>
+                      Horizontal (Apaisado)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStyleOptionsChange({
+                          ...styleOptions,
+                          orientation: 'portrait',
+                        })
+                      }
+                      className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                        styleOptions.orientation === 'portrait'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Vertical (Retrato)
                     </button>
                   </div>
 
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="print-paper-size"
+                        className="block text-[11px] text-slate-600 mb-1"
+                      >
+                        Tamaño de papel
+                      </label>
+                      <select
+                        id="print-paper-size"
+                        value={styleOptions.paperSize}
+                        onChange={(e) =>
+                          onStyleOptionsChange({
+                            ...styleOptions,
+                            paperSize: e.target.value as PrintPaperSize,
+                          })
+                        }
+                        className="w-full text-[11px] font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+                      >
+                        <option value="A4">A4</option>
+                        <option value="A3">A3 (Gran formato)</option>
+                        <option value="letter">Carta (Letter)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="print-margin-preset"
+                        className="block text-[11px] text-slate-600 mb-1"
+                      >
+                        Márgenes
+                      </label>
+                      <select
+                        id="print-margin-preset"
+                        value={styleOptions.marginPreset}
+                        onChange={(e) =>
+                          onStyleOptionsChange({
+                            ...styleOptions,
+                            marginPreset: e.target.value as PrintMarginPreset,
+                          })
+                        }
+                        className="w-full text-[11px] font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+                      >
+                        {(
+                          Object.entries(MARGIN_PRESETS) as Array<
+                            [PrintMarginPreset, { label: string }]
+                          >
+                        ).map(([key, val]) => (
+                          <option key={key} value={key}>
+                            {val.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Scale Percentage */}
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="print-scale-slider"
+                      className="text-xs font-semibold text-slate-800"
+                    >
+                      Escala de impresión
+                    </label>
+                    <span className="font-mono tabular-nums text-xs font-semibold text-red-700">
+                      {styleOptions.scalePct}%
+                    </span>
+                  </div>
+                  <input
+                    id="print-scale-slider"
+                    type="range"
+                    min={60}
+                    max={130}
+                    step={5}
+                    value={styleOptions.scalePct}
+                    onChange={(e) =>
+                      onStyleOptionsChange({
+                        ...styleOptions,
+                        scalePct: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-red-600 cursor-pointer"
+                  />
+                  <div className="grid grid-cols-4 gap-1">
+                    {SCALE_PRESETS.map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() =>
+                          onStyleOptionsChange({
+                            ...styleOptions,
+                            scalePct: pct,
+                          })
+                        }
+                        className={`px-1 py-1 text-[11px] font-mono font-medium rounded-md transition-colors cursor-pointer ${
+                          styleOptions.scalePct === pct
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Font Family Selector */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-800 block">
+                    Formato de letra
+                  </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
                     {PRINT_FONT_OPTIONS.map((font) => {
                       const active = styleOptions.fontId === font.id;
@@ -646,7 +805,7 @@ export function PrintCenterModal({
                               fontId: font.id,
                             })
                           }
-                          className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                          className={`px-3 py-1.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                             active
                               ? 'bg-red-50/50 border-red-400 ring-1 ring-red-200'
                               : 'bg-white border-slate-200 hover:bg-slate-50'
@@ -674,7 +833,7 @@ export function PrintCenterModal({
                 </div>
 
                 {/* Font Size */}
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2.5">
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2">
                   <div className="flex items-baseline justify-between gap-2">
                     <label
                       htmlFor="print-font-size-slider"
@@ -691,7 +850,7 @@ export function PrintCenterModal({
                     id="print-font-size-slider"
                     type="range"
                     min={7}
-                    max={14}
+                    max={15}
                     step={0.5}
                     value={styleOptions.fontSizePt}
                     onChange={(e) =>
@@ -727,7 +886,7 @@ export function PrintCenterModal({
                 </div>
 
                 {/* Cell / Square Size */}
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2.5">
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2">
                   <div className="flex items-baseline justify-between gap-2">
                     <label
                       htmlFor="print-cell-height-slider"
@@ -743,8 +902,8 @@ export function PrintCenterModal({
                   <input
                     id="print-cell-height-slider"
                     type="range"
-                    min={14}
-                    max={44}
+                    min={12}
+                    max={48}
                     step={2}
                     value={styleOptions.cellHeightPx}
                     onChange={(e) =>
@@ -780,7 +939,7 @@ export function PrintCenterModal({
                 </div>
 
                 {/* Room Column Width Control */}
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2">
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-1.5">
                   <div className="flex items-baseline justify-between gap-2">
                     <label
                       htmlFor="print-room-col-slider"
@@ -795,8 +954,8 @@ export function PrintCenterModal({
                   <input
                     id="print-room-col-slider"
                     type="range"
-                    min={90}
-                    max={210}
+                    min={85}
+                    max={230}
                     step={5}
                     value={styleOptions.roomColWidthPx}
                     onChange={(e) =>
@@ -807,10 +966,105 @@ export function PrintCenterModal({
                     }
                     className="w-full accent-red-600 cursor-pointer"
                   />
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    Amplíalo al subir la letra para leer los códigos completos
-                    sin recortes.
-                  </p>
+                </div>
+
+                {/* Color Mode, Borders & Visible Elements */}
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-800">
+                    Color, bordes y elementos
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStyleOptionsChange({
+                          ...styleOptions,
+                          colorMode: 'color',
+                        })
+                      }
+                      className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                        styleOptions.colorMode === 'color'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      A color
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStyleOptionsChange({
+                          ...styleOptions,
+                          colorMode: 'grayscale',
+                        })
+                      }
+                      className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                        styleOptions.colorMode === 'grayscale'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Blanco y negro
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      Object.entries(GRID_BORDER_COLORS) as Array<
+                        [PrintGridBorder, { label: string }]
+                      >
+                    ).map(([key, val]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          onStyleOptionsChange({
+                            ...styleOptions,
+                            gridBorder: key,
+                          })
+                        }
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                          styleOptions.gridBorder === key
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        Borde {val.label.toLowerCase()}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5 pt-1 border-t border-slate-200/70">
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-slate-700 cursor-pointer">
+                      <span>Mostrar cabecera y fecha</span>
+                      <input
+                        type="checkbox"
+                        checked={styleOptions.showHeader}
+                        onChange={(e) =>
+                          onStyleOptionsChange({
+                            ...styleOptions,
+                            showHeader: e.target.checked,
+                          })
+                        }
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-slate-700 cursor-pointer">
+                      <span>Mostrar leyenda inferior</span>
+                      <input
+                        type="checkbox"
+                        checked={styleOptions.showLegend}
+                        onChange={(e) =>
+                          onStyleOptionsChange({
+                            ...styleOptions,
+                            showLegend: e.target.checked,
+                          })
+                        }
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -916,6 +1170,7 @@ export function PrintCenterModal({
                         dateIso={dateIso}
                         subjectQuery={subjectQuery}
                         teacherQuery={teacherQuery}
+                        styleOptions={styleOptions}
                         isPreview
                       />
                     </div>
@@ -946,12 +1201,17 @@ export function PrintCenterModal({
 
                 <p className="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 px-0.5">
                   <span>
-                    Los cambios de tipografía, letra y cuadros se reflejan al
-                    instante sobre la zona elegida.
+                    Papel, escala, tipografía y cuadros se aplican al imprimir y
+                    al exportar a PDF.
                   </span>
                   <span className="font-mono tabular-nums text-slate-600">
-                    {activeFontOption.label} · {styleOptions.fontSizePt}pt ·{' '}
-                    {styleOptions.cellHeightPx}px
+                    {styleOptions.paperSize === 'letter'
+                      ? 'Carta'
+                      : styleOptions.paperSize}{' '}
+                    {styleOptions.orientation === 'landscape'
+                      ? 'horiz.'
+                      : 'vert.'}{' '}
+                    · {styleOptions.scalePct}% · {activeFontOption.label}
                   </span>
                 </p>
               </div>
@@ -964,10 +1224,17 @@ export function PrintCenterModal({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 tabular-nums">
             {effectivePrintTarget === 'buildings' ? (
               <span className="font-medium text-slate-800">
-                {selectedBuildings.length}{' '}
-                {selectedBuildings.length === 1
-                  ? 'bloque seleccionado'
-                  : 'bloques seleccionados'}
+                {activeTab === 'style' && previewConfig?.mode === 'buildings'
+                  ? `${previewConfig.buildingIds.length} ${
+                      previewConfig.buildingIds.length === 1
+                        ? 'bloque en vista previa'
+                        : 'bloques en vista previa'
+                    }`
+                  : `${selectedBuildings.length} ${
+                      selectedBuildings.length === 1
+                        ? 'bloque seleccionado'
+                        : 'bloques seleccionados'
+                    }`}
               </span>
             ) : (
               <span className="font-medium text-slate-800">
@@ -985,8 +1252,12 @@ export function PrintCenterModal({
               onClick={() => switchTab('style')}
               className="text-slate-600 hover:text-slate-900 underline-offset-2 hover:underline cursor-pointer"
             >
-              {activeFontOption.label} · {styleOptions.fontSizePt}pt · Cuadros{' '}
-              {styleOptions.cellHeightPx}px
+              {styleOptions.paperSize === 'letter'
+                ? 'Carta'
+                : styleOptions.paperSize}{' '}
+              {styleOptions.orientation === 'landscape' ? 'horiz.' : 'vert.'} ·{' '}
+              {styleOptions.scalePct}% · {activeFontOption.label} ·{' '}
+              {styleOptions.fontSizePt}pt · {styleOptions.cellHeightPx}px
             </button>
           </div>
 
@@ -998,7 +1269,31 @@ export function PrintCenterModal({
             >
               Cancelar
             </button>
-            {effectivePrintTarget === 'buildings' ? (
+            {activeTab === 'style' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (previewConfig) onExecutePrint(previewConfig);
+                }}
+                disabled={!previewConfig}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>
+                  {!previewConfig
+                    ? 'Selecciona zona para imprimir'
+                    : previewConfig.mode === 'custom-summary'
+                      ? `Imprimir sumario (${previewConfig.roomCodes.length})`
+                      : previewConfig.buildingIds.length === 1
+                        ? `Imprimir ${
+                            buildings.find(
+                              (b) => b.id === previewConfig.buildingIds[0]
+                            )?.name ?? '1 bloque'
+                          }`
+                        : `Imprimir ${previewConfig.buildingIds.length} bloques`}
+                </span>
+              </button>
+            ) : effectivePrintTarget === 'buildings' ? (
               <button
                 type="button"
                 onClick={handlePrintBuildings}

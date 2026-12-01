@@ -220,17 +220,17 @@ export function TimetableGrid({
       <div className="print-only hidden mb-2 pb-1.5 border-b border-slate-400">
         <div className="flex items-baseline justify-between gap-4">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">
+            <h2 className="print-sheet-title font-bold text-slate-900">
               {SCHOOL_INFO.university} · {SCHOOL_INFO.name} (Centro{' '}
               {SCHOOL_INFO.centerCode}) — {building.name}
             </h2>
-            <p className="text-[10px] text-slate-600">
+            <p className="print-sheet-subtitle text-slate-600">
               {building.subtitle} · {building.rooms.length}{' '}
               {building.isSpecial ? 'espacios' : 'aulas'} · Fuente:
               ehu.webuntis.com
             </p>
           </div>
-          <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-900">
+          <div className="print-sheet-title text-right tabular-nums font-semibold text-slate-900">
             {webUntisDateHeader}
           </div>
         </div>
@@ -670,8 +670,12 @@ export function TimetableGrid({
                         : 'text-slate-400 font-normal'
                     }`}
                   >
-                    <span className="block text-[10.5px]">{slot.hourStr}</span>
-                    <span className="block text-[10px]">{slot.minStr}</span>
+                    <span className="block text-[10.5px] print:text-[1em]">
+                      {slot.hourStr}
+                    </span>
+                    <span className="block text-[10px] print:text-[0.92em]">
+                      {slot.minStr}
+                    </span>
                   </th>
                 );
               })}
@@ -775,7 +779,7 @@ export function TimetableGrid({
                           )
                         }
                         title={tooltipTitle}
-                        className={`h-[28px] border-b border-r last:border-r-0 p-0 cursor-pointer transition-colors ${cellColorClass} ${
+                        className={`print-slot-cell h-[28px] border-b border-r last:border-r-0 p-0 cursor-pointer transition-colors ${cellColorClass} ${
                           isSelected
                             ? 'ring-2 ring-inset ring-slate-950 relative z-[1]'
                             : ''
@@ -791,12 +795,18 @@ export function TimetableGrid({
       </div>
 
       {/* Print-Only Compact Legend */}
-      <div className="print-only hidden mt-2 pt-1 flex items-center justify-between text-[9px] text-slate-600">
+      <div className="print-only print-sheet-subtitle hidden mt-2 pt-1 flex items-center justify-between text-slate-600">
         <div className="flex items-center gap-4">
           {normalizedSubject.length > 0 && (
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block w-3 h-2.5 bg-emerald-600 border border-emerald-700 timetable-slot-subject-match" />
               Asignatura buscada
+            </span>
+          )}
+          {normalizedTeacher.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-3 h-2.5 bg-blue-600 border border-blue-700 timetable-slot-teacher-match" />
+              Profesorado buscado
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
@@ -808,7 +818,7 @@ export function TimetableGrid({
             Franja libre
           </span>
         </div>
-        <span className="font-mono tabular-nums">
+        <span className="tabular-nums">
           Horario 08:00–21:00 · Centro 306 Escuela de Ingeniería
         </span>
       </div>
