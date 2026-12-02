@@ -67,28 +67,9 @@ function detailMatchesTeacherQuery(
 
 const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
-function getInitialDateFromUrl(): string {
-  if (typeof window === 'undefined') return getTodayMadridIso();
-  const params = new URLSearchParams(window.location.search);
-  const urlDate = params.get('date');
-  if (urlDate && /^\d{4}-\d{2}-\d{2}$/.test(urlDate)) {
-    const [y, m, d] = urlDate.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    if (
-      y >= 2020 &&
-      y <= 2035 &&
-      dt.getUTCFullYear() === y &&
-      dt.getUTCMonth() === m - 1 &&
-      dt.getUTCDate() === d
-    ) {
-      return urlDate;
-    }
-  }
-  return getTodayMadridIso();
-}
-
 export default function App() {
-  const [selectedDate, setSelectedDate] = useState<string>(getInitialDateFromUrl);
+  const [todayIso, setTodayIso] = useState<string>(() => getTodayMadridIso());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayMadridIso());
   const [activeBuilding, setActiveBuilding] = useState<ActiveBuildingFilter>('ALL');
   const [roomQuery, setRoomQuery] = useState('');
   const [subjectQuery, setSubjectQuery] = useState('');
@@ -114,17 +95,29 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const [todayIso, setTodayIso] = useState<string>(() => getTodayMadridIso());
+  const hasDoneInitialSyncRef = useRef(false);
+  const lastSyncAttemptAtRef = useRef(0);
+  const todayIsoRef = useRef(todayIso);
+  const selectedDateRef = useRef(selectedDate);
+
+  useEffect(() => {
+    todayIsoRef.current = todayIso;
+  }, [todayIso]);
+
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+
+  // Al iniciar sesión, eliminamos cualquier parámetro ?date= antiguo de la URL para que siempre abra en el día actual
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('date')) {
+      url.searchParams.delete('date');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
 
   const [nowMinutes, setNowMinutes] = useState<number>(() => getMadridNowMinutes());
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowMinutes(getMadridNowMinutes());
-      const latestToday = getTodayMadridIso();
-      setTodayIso((prev) => (prev === latestToday ? prev : latestToday));
-    }, 60_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const currentSlotIndex = useMemo(() => {
     if (selectedDate !== todayIso) return null;
@@ -134,18 +127,13 @@ export default function App() {
     return found ? found.index : null;
   }, [selectedDate, todayIso, nowMinutes]);
 
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('date', selectedDate);
-    window.history.replaceState({}, '', url.toString());
-  }, [selectedDate]);
-
   const fetchTimetable = useCallback(async (dateIso: string, force = false) => {
     if (abortRef.current) {
       abortRef.current.abort();
     }
     const controller = new AbortController();
     abortRef.current = controller;
+    lastSyncAttemptAtRef.current = Date.now();
 
     setIsLoading(true);
     setErrorMsg(null);
@@ -167,6 +155,7 @@ export default function App() {
           'WebUntis devolvió 0 aulas sincronizadas. Pulsa «Reintentar» para recargar la sesión.'
         );
       }
+      hasDoneInitialSyncRef.current = true;
       setTimetable(data);
       if (data.staleFallback) {
         setErrorMsg(
@@ -188,8 +177,54 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchTimetable(selectedDate, false);
+    const shouldForceStartupSync = !hasDoneInitialSyncRef.current;
+    fetchTimetable(selectedDate, shouldForceStartupSync);
   }, [selectedDate, fetchTimetable]);
+
+  useEffect(() => {
+    const checkDayRolloverAndFreshness = (isResumingTab: boolean) => {
+      setNowMinutes(getMadridNowMinutes());
+      const latestToday = getTodayMadridIso();
+      const prevToday = todayIsoRef.current;
+
+      if (latestToday !== prevToday) {
+        todayIsoRef.current = latestToday;
+        setTodayIso(latestToday);
+        if (selectedDateRef.current === prevToday || isResumingTab) {
+          hasDoneInitialSyncRef.current = false;
+          setSelectedDate(latestToday);
+          return;
+        }
+      }
+
+      if (
+        isResumingTab &&
+        autoRefresh &&
+        Date.now() - lastSyncAttemptAtRef.current >= AUTO_REFRESH_INTERVAL_MS
+      ) {
+        fetchTimetable(selectedDateRef.current, true);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      checkDayRolloverAndFreshness(false);
+    }, 60_000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkDayRolloverAndFreshness(true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [autoRefresh, fetchTimetable]);
 
   useEffect(() => {
     if (!autoRefresh) return;
