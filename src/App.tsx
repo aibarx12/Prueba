@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FileSpreadsheet,
   ImageDown,
+  Inbox,
   Layers,
   Printer,
   RefreshCw,
@@ -50,6 +51,26 @@ import {
   type PrintStyleOptions,
 } from './utils/printOptions';
 import { exportPrintJobAsImage } from './utils/exportImage';
+import {
+  BookingAlertToast,
+  BookingInboxModal,
+} from './components/BookingAlertToast';
+import {
+  diffNewTodayBookings,
+  loadAlertPrefs,
+  loadInboxAlerts,
+  loadTodayBaseline,
+  playNewBookingChime,
+  saveAlertPrefs,
+  saveInboxAlerts,
+  saveTodayBaseline,
+  sendBrowserBookingNotification,
+  unlockAlertAudio,
+  type BookingAlertPrefs,
+  type BookingSoundPreset,
+  type DetectedBookingAlert,
+  type TodayBookingsBaseline,
+} from './utils/bookingAlerts';
 
 type ActiveBuildingFilter = 'ALL' | BuildingId;
 
@@ -67,7 +88,7 @@ function detailMatchesTeacherQuery(
   );
 }
 
-const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const AUTO_REFRESH_INTERVAL_MS = 2 * 60 * 1000;
 
 export default function App() {
   const [todayIso, setTodayIso] = useState<string>(() => getTodayMadridIso());
@@ -79,6 +100,27 @@ export default function App() {
   const [freeAtSlot, setFreeAtSlot] = useState<number | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false);
+
+  const [alertPrefs, setAlertPrefs] = useState<BookingAlertPrefs>(() =>
+    loadAlertPrefs()
+  );
+  const [inboxAlerts, setInboxAlerts] = useState<DetectedBookingAlert[]>(() =>
+    loadInboxAlerts()
+  );
+  const [activeToastAlerts, setActiveToastAlerts] = useState<
+    DetectedBookingAlert[]
+  >([]);
+  const [inboxModalOpen, setInboxModalOpen] = useState(false);
+  const [highlightedRoomCode, setHighlightedRoomCode] = useState<string | null>(
+    null
+  );
+  const [desktopPermission, setDesktopPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
 
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [printModalTab, setPrintModalTab] = useState<PrintModalTab>('buildings');
@@ -92,15 +134,43 @@ export default function App() {
     savePrintStyleOptions(printStyleOptions);
   }, [printStyleOptions]);
 
+  useEffect(() => {
+    saveAlertPrefs(alertPrefs);
+  }, [alertPrefs]);
+
+  useEffect(() => {
+    saveInboxAlerts(inboxAlerts);
+  }, [inboxAlerts]);
+
+  // Desbloquea el contexto de audio con la primera interacción para que el sonido suene en segundo plano
+  useEffect(() => {
+    const unlock = () => {
+      unlockAlertAudio();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
   const [timetable, setTimetable] = useState<TimetableResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const todayWatcherAbortRef = useRef<AbortController | null>(null);
   const hasDoneInitialSyncRef = useRef(false);
   const lastSyncAttemptAtRef = useRef(0);
   const todayIsoRef = useRef(todayIso);
   const selectedDateRef = useRef(selectedDate);
+  const alertPrefsRef = useRef(alertPrefs);
+  const todayBaselineRef = useRef<TodayBookingsBaseline | null>(
+    loadTodayBaseline(todayIso)
+  );
+  const pendingScrollRoomRef = useRef<string | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     todayIsoRef.current = todayIso;
@@ -109,6 +179,21 @@ export default function App() {
   useEffect(() => {
     selectedDateRef.current = selectedDate;
   }, [selectedDate]);
+
+  useEffect(() => {
+    alertPrefsRef.current = alertPrefs;
+  }, [alertPrefs]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      if (todayWatcherAbortRef.current) {
+        todayWatcherAbortRef.current.abort();
+      }
+    };
+  }, []);
 
   // Al iniciar sesión, eliminamos cualquier parámetro ?date= antiguo de la URL para que siempre abra en el día actual
   useEffect(() => {
@@ -129,54 +214,197 @@ export default function App() {
     return found ? found.index : null;
   }, [selectedDate, todayIso, nowMinutes]);
 
-  const fetchTimetable = useCallback(async (dateIso: string, force = false) => {
-    if (abortRef.current) {
-      abortRef.current.abort();
+  const scrollAndHighlightRoom = useCallback((roomCode: string) => {
+    const rows = document.querySelectorAll<HTMLTableRowElement>('tr[data-room-code]');
+    let targetRow: HTMLTableRowElement | null = null;
+    for (const row of rows) {
+      if (row.dataset.roomCode === roomCode) {
+        targetRow = row;
+        break;
+      }
     }
-    const controller = new AbortController();
-    abortRef.current = controller;
-    lastSyncAttemptAtRef.current = Date.now();
+    if (!targetRow) return false;
 
-    setIsLoading(true);
-    setErrorMsg(null);
+    targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedRoomCode(roomCode);
+    if (highlightTimeoutRef.current !== null) {
+      window.clearTimeout(highlightTimeoutRef.current);
+    }
+    highlightTimeoutRef.current = window.setTimeout(() => {
+      setHighlightedRoomCode((prev) => (prev === roomCode ? null : prev));
+    }, 4500);
+    return true;
+  }, []);
 
-    try {
-      const qs = new URLSearchParams({ date: dateIso });
-      if (force) qs.set('force', '1');
-      const res = await fetch(`/api/timetable?${qs.toString()}`, {
-        signal: controller.signal,
-        cache: 'no-store',
+  const handleJumpToAlertRoom = useCallback(
+    (alert: DetectedBookingAlert) => {
+      setInboxAlerts((prev) =>
+        prev.map((a) => (a.id === alert.id ? { ...a, read: true } : a))
+      );
+      setActiveToastAlerts((prev) => prev.filter((a) => a.id !== alert.id));
+
+      setRoomQuery('');
+      setFreeAtSlot(null);
+      setSubjectQuery('');
+      setTeacherQuery('');
+      setActiveBuilding((prev) =>
+        prev === 'ALL' || prev === alert.buildingId ? prev : alert.buildingId
+      );
+
+      const targetDate = alert.date || todayIsoRef.current;
+      if (selectedDateRef.current !== targetDate) {
+        pendingScrollRoomRef.current = alert.roomCode;
+        setSelectedDate(targetDate);
+      } else {
+        window.requestAnimationFrame(() => {
+          if (!scrollAndHighlightRoom(alert.roomCode)) {
+            pendingScrollRoomRef.current = alert.roomCode;
+          }
+        });
+      }
+    },
+    [scrollAndHighlightRoom]
+  );
+
+  const processTodaySnapshot = useCallback(
+    (data: TimetableResponse) => {
+      if (data.date !== todayIsoRef.current) return;
+
+      const { nextBaseline, newAlerts } = diffNewTodayBookings(
+        data,
+        todayBaselineRef.current
+      );
+
+      if (nextBaseline) {
+        todayBaselineRef.current = nextBaseline;
+        saveTodayBaseline(nextBaseline);
+      }
+
+      if (newAlerts.length === 0) return;
+
+      setInboxAlerts((prev) => {
+        const existingIds = new Set(prev.map((item) => item.id));
+        const uniqueNew = newAlerts.filter((item) => !existingIds.has(item.id));
+        if (uniqueNew.length === 0) return prev;
+        return [...uniqueNew, ...prev].slice(0, 120);
       });
 
-      const data = (await res.json()) as TimetableResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || `Error HTTP ${res.status}`);
+      if (alertPrefsRef.current.enabled) {
+        setActiveToastAlerts((prev) => {
+          const existingIds = new Set(prev.map((item) => item.id));
+          const uniqueNew = newAlerts.filter((item) => !existingIds.has(item.id));
+          if (uniqueNew.length === 0) return prev;
+          return [...uniqueNew, ...prev].slice(0, 12);
+        });
+
+        if (alertPrefsRef.current.soundEnabled) {
+          playNewBookingChime(
+            alertPrefsRef.current.soundPreset,
+            alertPrefsRef.current.soundVolume
+          );
+        }
+
+        if (alertPrefsRef.current.desktopEnabled) {
+          sendBrowserBookingNotification(newAlerts, handleJumpToAlertRoom);
+        }
       }
-      if (data.syncedRooms === 0) {
-        throw new Error(
-          'WebUntis devolvió 0 aulas sincronizadas. Pulsa «Reintentar» para recargar la sesión.'
-        );
+    },
+    [handleJumpToAlertRoom]
+  );
+
+  const checkTodayBookingsInBackground = useCallback(
+    async (forceRefresh = true) => {
+      const targetToday = todayIsoRef.current;
+      if (todayWatcherAbortRef.current) {
+        todayWatcherAbortRef.current.abort();
       }
-      hasDoneInitialSyncRef.current = true;
-      setTimetable(data);
-      if (data.staleFallback) {
+      const controller = new AbortController();
+      todayWatcherAbortRef.current = controller;
+
+      try {
+        const qs = new URLSearchParams({ date: targetToday });
+        if (forceRefresh) qs.set('force', '1');
+        const res = await fetch(`/api/timetable?${qs.toString()}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as TimetableResponse;
+        if (data.syncedRooms > 0) {
+          processTodaySnapshot(data);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    },
+    [processTodaySnapshot]
+  );
+
+  const fetchTimetable = useCallback(
+    async (dateIso: string, force = false) => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      lastSyncAttemptAtRef.current = Date.now();
+
+      setIsLoading(true);
+      setErrorMsg(null);
+
+      try {
+        const qs = new URLSearchParams({ date: dateIso });
+        if (force) qs.set('force', '1');
+        const res = await fetch(`/api/timetable?${qs.toString()}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+
+        const data = (await res.json()) as TimetableResponse & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || `Error HTTP ${res.status}`);
+        }
+        if (data.syncedRooms === 0) {
+          throw new Error(
+            'WebUntis devolvió 0 aulas sincronizadas. Pulsa «Reintentar» para recargar la sesión.'
+          );
+        }
+        hasDoneInitialSyncRef.current = true;
+        setTimetable(data);
+        if (data.date === todayIsoRef.current) {
+          processTodaySnapshot(data);
+        }
+        if (data.staleFallback) {
+          setErrorMsg(
+            'WebUntis no respondió temporalmente; se muestra la última copia válida sincronizada.'
+          );
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setErrorMsg(
-          'WebUntis no respondió temporalmente; se muestra la última copia válida sincronizada.'
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cargar el horario desde WebUntis.'
         );
+      } finally {
+        if (abortRef.current === controller) {
+          setIsLoading(false);
+        }
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo cargar el horario desde WebUntis.'
-      );
-    } finally {
-      if (abortRef.current === controller) {
-        setIsLoading(false);
+    },
+    [processTodaySnapshot]
+  );
+
+  useEffect(() => {
+    if (!timetable || !pendingScrollRoomRef.current) return;
+    if (timetable.date !== selectedDate) return;
+    const roomToScroll = pendingScrollRoomRef.current;
+    window.requestAnimationFrame(() => {
+      if (scrollAndHighlightRoom(roomToScroll)) {
+        pendingScrollRoomRef.current = null;
       }
-    }
-  }, []);
+    });
+  }, [timetable, selectedDate, activeBuilding, scrollAndHighlightRoom]);
 
   useEffect(() => {
     const shouldForceStartupSync = !hasDoneInitialSyncRef.current;
@@ -191,7 +419,9 @@ export default function App() {
 
       if (latestToday !== prevToday) {
         todayIsoRef.current = latestToday;
+        todayBaselineRef.current = loadTodayBaseline(latestToday);
         setTodayIso(latestToday);
+        setActiveToastAlerts([]);
         if (selectedDateRef.current === prevToday || isResumingTab) {
           hasDoneInitialSyncRef.current = false;
           setSelectedDate(latestToday);
@@ -204,7 +434,13 @@ export default function App() {
         autoRefresh &&
         Date.now() - lastSyncAttemptAtRef.current >= AUTO_REFRESH_INTERVAL_MS
       ) {
-        fetchTimetable(selectedDateRef.current, true);
+        const currentSelected = selectedDateRef.current;
+        fetchTimetable(currentSelected, true);
+        if (currentSelected !== latestToday && alertPrefsRef.current.enabled) {
+          const sameWeek =
+            getMondayOfIso(currentSelected) === getMondayOfIso(latestToday);
+          void checkTodayBookingsInBackground(!sameWeek);
+        }
       }
     };
 
@@ -226,15 +462,150 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
     };
-  }, [autoRefresh, fetchTimetable]);
+  }, [autoRefresh, fetchTimetable, checkTodayBookingsInBackground]);
 
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => {
-      fetchTimetable(selectedDate, true);
+      const currentSelected = selectedDateRef.current;
+      const currentToday = todayIsoRef.current;
+      fetchTimetable(currentSelected, true).then(() => {
+        if (currentSelected !== currentToday && alertPrefsRef.current.enabled) {
+          const sameWeek =
+            getMondayOfIso(currentSelected) === getMondayOfIso(currentToday);
+          void checkTodayBookingsInBackground(!sameWeek);
+        }
+      });
     }, AUTO_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, selectedDate, fetchTimetable]);
+  }, [autoRefresh, fetchTimetable, checkTodayBookingsInBackground]);
+
+  const handleManualSync = useCallback(() => {
+    const currentSelected = selectedDateRef.current;
+    const currentToday = todayIsoRef.current;
+    fetchTimetable(currentSelected, true).then(() => {
+      if (currentSelected !== currentToday && alertPrefsRef.current.enabled) {
+        const sameWeek =
+          getMondayOfIso(currentSelected) === getMondayOfIso(currentToday);
+        void checkTodayBookingsInBackground(!sameWeek);
+      }
+    });
+  }, [fetchTimetable, checkTodayBookingsInBackground]);
+
+  const handleToggleDesktopNotifications = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+
+    if (Notification.permission === 'granted') {
+      setAlertPrefs((prev) => ({ ...prev, desktopEnabled: !prev.desktopEnabled }));
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      setDesktopPermission('denied');
+      setAlertPrefs((prev) => ({ ...prev, desktopEnabled: false }));
+      return;
+    }
+
+    try {
+      const result = await Notification.requestPermission();
+      setDesktopPermission(result);
+      setAlertPrefs((prev) => ({
+        ...prev,
+        desktopEnabled: result === 'granted',
+      }));
+    } catch {
+      // Ignore permission request errors
+    }
+  }, []);
+
+  const handleUpdateAlertPrefs = useCallback(
+    (patch: Partial<BookingAlertPrefs>) => {
+      setAlertPrefs((prev) => ({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  const handleTestBookingSound = useCallback(
+    (preset?: BookingSoundPreset, volume?: number) => {
+      unlockAlertAudio();
+      playNewBookingChime(
+        preset ?? alertPrefsRef.current.soundPreset,
+        volume ?? alertPrefsRef.current.soundVolume
+      );
+    },
+    []
+  );
+
+  const handleToggleResolveAlert = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
+    setInboxAlerts((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const nextResolved = !a.resolved;
+        return {
+          ...a,
+          read: true,
+          resolved: nextResolved,
+          resolvedAt: nextResolved ? nowIso : null,
+        };
+      })
+    );
+    setActiveToastAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleDeleteInboxEntry = useCallback((id: string) => {
+    setInboxAlerts((prev) => prev.filter((a) => a.id !== id));
+    setActiveToastAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleDeleteResolvedAlerts = useCallback(() => {
+    setInboxAlerts((prev) => prev.filter((a) => !a.resolved));
+  }, []);
+
+  const handleResolveAllAlerts = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    setInboxAlerts((prev) =>
+      prev.map((a) =>
+        a.resolved
+          ? a
+          : { ...a, read: true, resolved: true, resolvedAt: nowIso }
+      )
+    );
+    setActiveToastAlerts([]);
+  }, []);
+
+  const handleMarkRoomAlertsRead = useCallback((roomCode: string) => {
+    setInboxAlerts((prev) => {
+      const hasUnread = prev.some(
+        (a) => a.roomCode === roomCode && a.date === selectedDateRef.current && !a.read
+      );
+      if (!hasUnread) return prev;
+      return prev.map((a) =>
+        a.roomCode === roomCode && a.date === selectedDateRef.current
+          ? { ...a, read: true }
+          : a
+      );
+    });
+    setActiveToastAlerts((prev) => prev.filter((a) => a.roomCode !== roomCode));
+  }, []);
+
+  const pendingInboxCount = useMemo(
+    () => inboxAlerts.filter((a) => !a.resolved).length,
+    [inboxAlerts]
+  );
+
+  const pendingAlertRoomCodes = useMemo(() => {
+    return new Set(
+      inboxAlerts
+        .filter((a) => !a.resolved && a.date === selectedDate)
+        .map((a) => a.roomCode)
+    );
+  }, [inboxAlerts, selectedDate]);
+
+  const todayFullDateLabel = useMemo(
+    () => formatSpanishFullDate(todayIso),
+    [todayIso]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -663,10 +1034,28 @@ export default function App() {
             currentSlotIndex={currentSlotIndex}
             autoRefresh={autoRefresh}
             onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-            onManualRefresh={() => fetchTimetable(selectedDate, true)}
+            onManualRefresh={handleManualSync}
             isLoading={isLoading}
             fetchedAt={timetable?.fetchedAt ?? null}
             lastImportTimestamp={timetable?.lastImportTimestamp ?? null}
+            bookingAlertsEnabled={alertPrefs.enabled}
+            onToggleBookingAlerts={() =>
+              handleUpdateAlertPrefs({ enabled: !alertPrefs.enabled })
+            }
+            bookingAlertSound={alertPrefs.soundEnabled}
+            onToggleBookingAlertSound={() =>
+              handleUpdateAlertPrefs({ soundEnabled: !alertPrefs.soundEnabled })
+            }
+            onTestBookingSound={() => handleTestBookingSound()}
+            desktopNotificationsSupported={desktopPermission !== 'unsupported'}
+            desktopNotificationPermission={desktopPermission}
+            desktopNotificationsEnabled={alertPrefs.desktopEnabled}
+            onToggleDesktopNotifications={() => {
+              void handleToggleDesktopNotifications();
+            }}
+            inboxTotalCount={inboxAlerts.length}
+            inboxPendingCount={pendingInboxCount}
+            onOpenInbox={() => setInboxModalOpen(true)}
           />
         </div>
 
@@ -688,7 +1077,24 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => fetchTimetable(selectedDate, true)}
+                  onClick={() => setInboxModalOpen(true)}
+                  title="Abrir buzón de nuevas reservas y configurar sonido"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                    pendingInboxCount > 0
+                      ? 'bg-purple-600 hover:bg-purple-700 text-white border-purple-500'
+                      : 'text-slate-200 bg-white/10 hover:bg-white/15 border-white/10'
+                  }`}
+                >
+                  <Inbox className="w-3.5 h-3.5" />
+                  <span>
+                    {pendingInboxCount > 0
+                      ? `Buzón (${pendingInboxCount})`
+                      : 'Buzón'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleManualSync}
                   disabled={isLoading}
                   title="Sincronizar ahora con ehu.webuntis.com"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -828,6 +1234,33 @@ export default function App() {
                         {formatSyncTime(timetable.fetchedAt)}
                       </span>
                     )}
+                  </>
+                )}
+                {inboxAlerts.length > 0 && (
+                  <>
+                    <span className="text-white/30" aria-hidden="true">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInboxModalOpen(true)}
+                      className="inline-flex items-center gap-1 text-purple-300 hover:text-purple-200 font-medium underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      <Inbox className="w-3.5 h-3.5" />
+                      <span>
+                        {pendingInboxCount > 0
+                          ? `${pendingInboxCount} ${
+                              pendingInboxCount === 1
+                                ? 'pendiente en buzón'
+                                : 'pendientes en buzón'
+                            }`
+                          : `${inboxAlerts.length} ${
+                              inboxAlerts.length === 1
+                                ? 'entrada en buzón'
+                                : 'entradas en buzón'
+                            }`}
+                      </span>
+                    </button>
                   </>
                 )}
               </div>
@@ -1202,6 +1635,9 @@ export default function App() {
                   onSelectTeacher={setTeacherQuery}
                   onPrintBuilding={handlePrintBuilding}
                   onDownloadImage={handleDownloadBuildingImage}
+                  newAlertRoomCodes={pendingAlertRoomCodes}
+                  highlightedRoomCode={highlightedRoomCode}
+                  onRoomAlertInspect={handleMarkRoomAlertsRead}
                 />
               ))}
             </div>
@@ -1289,6 +1725,37 @@ export default function App() {
           styleOptions={printStyleOptions}
         />
       )}
+
+      {/* Floating Live Toast for Newly Detected Reservations */}
+      <BookingAlertToast
+        alerts={activeToastAlerts}
+        onDismissAlert={(id) =>
+          setActiveToastAlerts((prev) => prev.filter((a) => a.id !== id))
+        }
+        onDismissAll={() => setActiveToastAlerts([])}
+        onJumpToRoom={handleJumpToAlertRoom}
+        onToggleResolve={handleToggleResolveAlert}
+        onOpenInbox={() => {
+          setActiveToastAlerts([]);
+          setInboxModalOpen(true);
+        }}
+      />
+
+      {/* New Bookings Inbox & Sound Settings Modal */}
+      <BookingInboxModal
+        isOpen={inboxModalOpen}
+        todayLabel={todayFullDateLabel}
+        alerts={inboxAlerts}
+        alertPrefs={alertPrefs}
+        onUpdateAlertPrefs={handleUpdateAlertPrefs}
+        onTestSound={handleTestBookingSound}
+        onClose={() => setInboxModalOpen(false)}
+        onJumpToRoom={handleJumpToAlertRoom}
+        onToggleResolve={handleToggleResolveAlert}
+        onDeleteEntry={handleDeleteInboxEntry}
+        onDeleteResolved={handleDeleteResolvedAlerts}
+        onResolveAll={handleResolveAllAlerts}
+      />
     </>
   );
 }

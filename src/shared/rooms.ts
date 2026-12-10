@@ -234,6 +234,7 @@ export interface TimetableResponse {
   syncedRooms: number;
   totalRooms: number;
   failedRooms: number;
+  failedRoomCodes?: string[];
   school: typeof SCHOOL_INFO;
   buildings: BuildingSchedule[];
   weekSummary: DaySummary[];

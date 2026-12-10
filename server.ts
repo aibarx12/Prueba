@@ -93,6 +93,7 @@ interface WeekCacheEntry {
   lastImportTimestamp: number | null;
   syncedRooms: number;
   failedRooms: number;
+  failedRoomCodes: string[];
   roomMeta: Map<string, WebUntisRoomMeta>;
   periodsByRoom: Map<string, ParsedRoomPeriod[]>;
 }
@@ -912,6 +913,13 @@ async function getWeekData(
     };
 
     let failedRooms = 0;
+    const failedRoomCodesSet = new Set<string>();
+    const resolvedCodeSet = new Set(resolvedRooms.map((r) => r.code));
+    for (const code of ALL_TARGET_ROOMS) {
+      if (!resolvedCodeSet.has(code)) {
+        failedRoomCodesSet.add(code);
+      }
+    }
 
     await runWithConcurrency(
       resolvedRooms,
@@ -942,6 +950,7 @@ async function getWeekData(
             return;
           } catch {
             failedRooms++;
+            failedRoomCodesSet.add(code);
             periodsByRoom.set(code, []);
           }
         }
@@ -965,6 +974,7 @@ async function getWeekData(
       lastImportTimestamp: config.lastImportTimestamp,
       syncedRooms,
       failedRooms: totalFailed,
+      failedRoomCodes: Array.from(failedRoomCodesSet),
       roomMeta,
       periodsByRoom,
     };
@@ -1120,6 +1130,7 @@ function buildDayTimetable(
     syncedRooms: entry.syncedRooms,
     totalRooms: ALL_TARGET_ROOMS.length,
     failedRooms: entry.failedRooms,
+    failedRoomCodes: entry.failedRoomCodes,
     school: SCHOOL_INFO,
     buildings,
     weekSummary,

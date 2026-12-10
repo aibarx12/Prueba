@@ -44,6 +44,9 @@ interface TimetableGridProps {
   onSelectTeacher: (teacherName: string) => void;
   onPrintBuilding: (buildingId: BuildingId) => void;
   onDownloadImage: (buildingId: BuildingId) => void | Promise<void>;
+  newAlertRoomCodes?: ReadonlySet<string>;
+  highlightedRoomCode?: string | null;
+  onRoomAlertInspect?: (roomCode: string) => void;
 }
 
 interface SelectedCell {
@@ -119,6 +122,9 @@ export function TimetableGrid({
   onSelectTeacher,
   onPrintBuilding,
   onDownloadImage,
+  newAlertRoomCodes,
+  highlightedRoomCode,
+  onRoomAlertInspect,
 }: TimetableGridProps) {
   const normalizedSubject = useMemo(
     () => normalizeSearchText(subjectQuery),
@@ -773,12 +779,21 @@ export function TimetableGrid({
           <tbody>
             {building.rooms.map((room) => {
               const isRowActive = selectedCell?.room.code === room.code;
+              const isRowHighlighted = highlightedRoomCode === room.code;
+              const hasNewBookingAlert = Boolean(newAlertRoomCodes?.has(room.code));
               const slotVisuals = computeRoomSlotVisuals(room);
               return (
                 <tr
                   key={room.code}
+                  data-room-code={room.code}
                   className={`group transition-colors ${
-                    isRowActive ? 'bg-zinc-100/80' : 'hover:bg-slate-50/70'
+                    isRowHighlighted
+                      ? 'bg-purple-100/75'
+                      : isRowActive
+                      ? 'bg-zinc-100/80'
+                      : hasNewBookingAlert
+                      ? 'bg-purple-50/40 hover:bg-purple-50/70'
+                      : 'hover:bg-slate-50/70'
                   }`}
                 >
                   <th
@@ -789,18 +804,29 @@ export function TimetableGrid({
                         : `${room.code} (${room.longName})`
                     }
                     className={`timetable-room-col sticky left-0 z-10 border-r border-b border-slate-300 px-3 py-1.5 text-left font-mono tabular-nums text-[11.5px] font-medium whitespace-nowrap transition-colors ${
-                      isRowActive
+                      isRowHighlighted
+                        ? 'bg-purple-100 text-purple-950 font-semibold'
+                        : isRowActive
                         ? 'bg-zinc-200/80 text-slate-950 font-semibold'
+                        : hasNewBookingAlert
+                        ? 'bg-purple-50/70 group-hover:bg-purple-100/60 text-slate-900 font-semibold'
                         : 'bg-white group-hover:bg-slate-50 text-slate-700'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate">{room.code}</span>
-                      {building.isSpecial && room.capacity > 0 && (
-                        <span className="no-print text-[10px] text-slate-400 font-normal shrink-0">
-                          {room.capacity}
-                        </span>
-                      )}
+                      <span className="no-print flex items-center gap-1.5 shrink-0">
+                        {hasNewBookingAlert && (
+                          <span className="font-sans text-[10px] font-semibold text-purple-700">
+                            Nueva
+                          </span>
+                        )}
+                        {building.isSpecial && room.capacity > 0 && (
+                          <span className="text-[10px] text-slate-400 font-normal">
+                            {room.capacity}
+                          </span>
+                        )}
+                      </span>
                     </div>
                   </th>
 
@@ -858,7 +884,10 @@ export function TimetableGrid({
                     return (
                       <td
                         key={slot.index}
-                        onClick={() =>
+                        onClick={() => {
+                          if (hasNewBookingAlert && onRoomAlertInspect) {
+                            onRoomAlertInspect(room.code);
+                          }
                           setSelectedCell(
                             isSelected
                               ? null
@@ -868,8 +897,8 @@ export function TimetableGrid({
                                   occupied,
                                   details,
                                 }
-                          )
-                        }
+                          );
+                        }}
                         title={tooltipTitle}
                         className={`print-slot-cell h-[28px] border-b border-r last:border-r-0 p-0 cursor-pointer transition-colors ${cellColorClass} ${boundaryClass} ${
                           isSelected
