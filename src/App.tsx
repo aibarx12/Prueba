@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
+  ImageDown,
   Layers,
   Printer,
   RefreshCw,
@@ -48,6 +49,7 @@ import {
   savePrintStyleOptions,
   type PrintStyleOptions,
 } from './utils/printOptions';
+import { exportPrintJobAsImage } from './utils/exportImage';
 
 type ActiveBuildingFilter = 'ALL' | BuildingId;
 
@@ -302,6 +304,54 @@ export default function App() {
     [executePrintJob]
   );
 
+  const executeDownloadImage = useCallback(
+    async (config: PrintJobConfig) => {
+      if (!timetable) return;
+      await exportPrintJobAsImage({
+        config,
+        buildings: timetable.buildings,
+        dateIso: timetable.date,
+        subjectQuery,
+        teacherQuery,
+        styleOptions: printStyleOptions,
+      });
+    },
+    [timetable, subjectQuery, teacherQuery, printStyleOptions]
+  );
+
+  const handleDownloadBuildingImage = useCallback(
+    (buildingId: BuildingId) => {
+      return executeDownloadImage({
+        mode: 'buildings',
+        buildingIds: [buildingId],
+        pageBreak: false,
+      });
+    },
+    [executeDownloadImage]
+  );
+
+  const handleDownloadActiveBuildingImage = useCallback(() => {
+    if (!timetable) return;
+    const buildingIds =
+      activeBuilding === 'ALL'
+        ? timetable.buildings.map((b) => b.id)
+        : [activeBuilding];
+    return executeDownloadImage({
+      mode: 'buildings',
+      buildingIds,
+      pageBreak: buildingIds.length > 1,
+    });
+  }, [timetable, activeBuilding, executeDownloadImage]);
+
+  const handleDownloadAllImage = useCallback(() => {
+    if (!timetable) return;
+    return executeDownloadImage({
+      mode: 'buildings',
+      buildingIds: timetable.buildings.map((b) => b.id),
+      pageBreak: true,
+    });
+  }, [timetable, executeDownloadImage]);
+
   const weekDays = useMemo(() => {
     const monday = getMondayOfIso(selectedDate);
     const summaryMap = new Map(
@@ -529,8 +579,18 @@ export default function App() {
               })}
             </nav>
 
-            {/* Zone 3: Single Primary Action */}
-            <div className="flex items-center shrink-0">
+            {/* Zone 3: Download Image & Print Actions */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDownloadAllImage}
+                disabled={!timetable || isLoading}
+                title="Descargar todos los edificios en imagen PNG"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ImageDown className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Descargar imagen</span>
+              </button>
               <button
                 type="button"
                 onClick={() => openPrintModal('buildings')}
@@ -591,6 +651,7 @@ export default function App() {
         >
           <CalendarSidebar
             selectedDate={selectedDate}
+            todayIso={todayIso}
             onSelectDate={(iso) => {
               setSelectedDate(iso);
               setMobileCalendarOpen(false);
@@ -785,8 +846,12 @@ export default function App() {
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5 text-slate-200">
-                  <span className="inline-block w-3.5 h-3 rounded-[2px] bg-red-600 ring-1 ring-red-400/50" />
-                  Ocupada
+                  <span className="inline-flex items-center rounded-[2px] overflow-hidden ring-1 ring-white/35">
+                    <span className="inline-block w-2.5 h-3 bg-gray-400" />
+                    <span className="inline-block w-2.5 h-3 bg-purple-600 border-l border-white/80" />
+                    <span className="inline-block w-2.5 h-3 bg-yellow-400 border-l border-white/80" />
+                  </span>
+                  Clases (cambio de color = nueva clase)
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-slate-200">
                   <span className="inline-block w-3.5 h-3 rounded-[2px] bg-white border border-slate-400" />
@@ -961,7 +1026,28 @@ export default function App() {
               })}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleDownloadActiveBuildingImage}
+                disabled={!timetable || isLoading}
+                title={
+                  activeBuilding === 'ALL'
+                    ? 'Descargar todos los edificios visibles en imagen PNG'
+                    : 'Descargar el edificio actual en imagen PNG'
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <ImageDown className="w-3.5 h-3.5 text-slate-600" />
+                <span>
+                  {activeBuilding === 'ALL'
+                    ? 'Imagen (todos)'
+                    : `Imagen (${
+                        BUILDING_GROUPS.find((b) => b.id === activeBuilding)
+                          ?.shortName ?? 'bloque'
+                      })`}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => openPrintModal('buildings')}
@@ -989,6 +1075,54 @@ export default function App() {
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
                 <span>Formato impresión</span>
               </button>
+              <div
+                role="group"
+                aria-label="Orientación rápida"
+                className="inline-flex items-center p-0.5 bg-white border border-slate-200/90 rounded-xl"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintStyleOptions((prev) => ({
+                      ...prev,
+                      orientation: 'landscape',
+                    }))
+                  }
+                  title="Imprimir y descargar en formato horizontal"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    printStyleOptions.orientation === 'landscape'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-3 h-2 border-[1.5px] border-current rounded-[2px]"
+                  />
+                  <span>Horizontal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintStyleOptions((prev) => ({
+                      ...prev,
+                      orientation: 'portrait',
+                    }))
+                  }
+                  title="Imprimir y descargar en formato vertical"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    printStyleOptions.orientation === 'portrait'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-2 h-3 border-[1.5px] border-current rounded-[2px]"
+                  />
+                  <span>Vertical</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1064,7 +1198,10 @@ export default function App() {
                   highlightedSlotIndex={freeAtSlot}
                   subjectQuery={subjectQuery}
                   teacherQuery={teacherQuery}
+                  onSelectSubject={setSubjectQuery}
+                  onSelectTeacher={setTeacherQuery}
                   onPrintBuilding={handlePrintBuilding}
+                  onDownloadImage={handleDownloadBuildingImage}
                 />
               ))}
             </div>
@@ -1134,6 +1271,10 @@ export default function App() {
           subjectQuery={subjectQuery}
           teacherQuery={teacherQuery}
           onExecutePrint={executePrintJob}
+          onDownloadImage={(cfg) => {
+            setPrintModalOpen(false);
+            void executeDownloadImage(cfg);
+          }}
         />
       )}
 

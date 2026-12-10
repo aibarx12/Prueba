@@ -3,6 +3,7 @@ import {
   CheckSquare,
   Eye,
   FileSpreadsheet,
+  ImageDown,
   Layers,
   Printer,
   RotateCcw,
@@ -53,6 +54,7 @@ interface PrintCenterModalProps {
   subjectQuery?: string;
   teacherQuery?: string;
   onExecutePrint: (config: PrintJobConfig) => void;
+  onDownloadImage: (config: PrintJobConfig) => void;
 }
 
 const FONT_SIZE_PRESETS = [
@@ -95,6 +97,7 @@ export function PrintCenterModal({
   subjectQuery = '',
   teacherQuery = '',
   onExecutePrint,
+  onDownloadImage,
 }: PrintCenterModalProps) {
   const [activeTab, setActiveTab] = useState<PrintModalTab>(initialTab);
   const [lastContentTab, setLastContentTab] = useState<'buildings' | 'summary'>(
@@ -170,7 +173,6 @@ export function PrintCenterModal({
     [allRoomCodes, selectedRooms]
   );
 
-  // Reset single-building preview filter if that building is unchecked
   useEffect(() => {
     if (
       previewBuildingFilter !== 'ALL_SELECTED' &&
@@ -180,7 +182,6 @@ export function PrintCenterModal({
     }
   }, [orderedSelectedBuildingIds, previewBuildingFilter]);
 
-  // Exact PrintJobConfig representing the currently selected print zone
   const previewConfig = useMemo<PrintJobConfig | null>(() => {
     if (lastContentTab === 'buildings') {
       const buildingIds =
@@ -262,22 +263,35 @@ export function PrintCenterModal({
 
   const handlePrintBuildings = () => {
     if (selectedBuildings.length === 0) return;
-    const orderedIds = buildings
-      .map((b) => b.id)
-      .filter((id) => selectedBuildings.includes(id));
     onExecutePrint({
       mode: 'buildings',
-      buildingIds: orderedIds,
+      buildingIds: orderedSelectedBuildingIds,
       pageBreak,
     });
   };
 
   const handlePrintSummary = () => {
     if (selectedRooms.size === 0) return;
-    const orderedCodes = allRoomCodes.filter((c) => selectedRooms.has(c));
     onExecutePrint({
       mode: 'custom-summary',
-      roomCodes: orderedCodes,
+      roomCodes: orderedSelectedRoomCodes,
+    });
+  };
+
+  const handleDownloadBuildings = () => {
+    if (selectedBuildings.length === 0) return;
+    onDownloadImage({
+      mode: 'buildings',
+      buildingIds: orderedSelectedBuildingIds,
+      pageBreak,
+    });
+  };
+
+  const handleDownloadSummary = () => {
+    if (selectedRooms.size === 0) return;
+    onDownloadImage({
+      mode: 'custom-summary',
+      roomCodes: orderedSelectedRoomCodes,
     });
   };
 
@@ -306,11 +320,11 @@ export function PrintCenterModal({
               id="print-center-title"
               className="text-base font-bold text-slate-900 tracking-tight"
             >
-              Centro de impresión · {dateHeader}
+              Centro de impresión y descarga · {dateHeader}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Elige bloques o aulas concretas y personaliza tipografía, tamaño de
-              letra y altura de los cuadros antes de imprimir en A4 horizontal.
+              letra y altura de los cuadros antes de imprimir o descargar en PNG.
             </p>
           </div>
           <button
@@ -405,19 +419,21 @@ export function PrintCenterModal({
                       ? Math.round((b.occupiedSlots / b.totalSlots) * 100)
                       : 0;
                   return (
-                    <button
+                    <div
                       key={b.id}
-                      type="button"
-                      onClick={() => toggleBuilding(b.id)}
-                      className={`w-full px-4 py-3 rounded-xl border text-left flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                      className={`w-full px-4 py-3 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition-colors ${
                         checked
-                          ? 'bg-red-50/40 border-red-300 text-slate-900'
+                          ? 'bg-zinc-100/80 border-zinc-400 text-slate-900'
                           : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleBuilding(b.id)}
+                        className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+                      >
                         {checked ? (
-                          <CheckSquare className="w-4 h-4 text-red-600 shrink-0" />
+                          <CheckSquare className="w-4 h-4 text-zinc-900 shrink-0" />
                         ) : (
                           <Square className="w-4 h-4 text-slate-400 shrink-0" />
                         )}
@@ -430,20 +446,35 @@ export function PrintCenterModal({
                             {b.isSpecial ? 'espacios' : 'aulas'}
                           </div>
                         </div>
-                      </div>
+                      </button>
 
-                      <div className="flex items-center gap-3 shrink-0">
-                        <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden hidden sm:block">
+                      <div className="flex items-center gap-3 shrink-0 ml-auto">
+                        <div className="w-20 h-1.5 bg-slate-200 rounded-full overflow-hidden hidden sm:block">
                           <div
-                            className="h-full bg-red-600 rounded-full"
+                            className="h-full bg-zinc-800 rounded-full"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
                         <span className="text-xs font-mono tabular-nums text-slate-600 w-10 text-right">
                           {pct}%
                         </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDownloadImage({
+                              mode: 'buildings',
+                              buildingIds: [b.id],
+                              pageBreak: false,
+                            })
+                          }
+                          title={`Descargar ${b.name} como imagen PNG`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 hover:border-slate-300 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <ImageDown className="w-3.5 h-3.5 text-slate-600" />
+                          <span>Imagen</span>
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -451,7 +482,13 @@ export function PrintCenterModal({
               <label className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100 cursor-pointer">
                 <div>
                   <span className="text-xs font-medium text-slate-800 block">
-                    Un bloque por página A4 horizontal
+                    Un bloque por página{' '}
+                    {styleOptions.paperSize === 'letter'
+                      ? 'Carta'
+                      : styleOptions.paperSize}{' '}
+                    {styleOptions.orientation === 'portrait'
+                      ? 'vertical'
+                      : 'horizontal'}
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Desactívalo si prefieres agrupar bloques pequeños en la misma
@@ -462,7 +499,7 @@ export function PrintCenterModal({
                   type="checkbox"
                   checked={pageBreak}
                   onChange={(e) => setPageBreak(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
+                  className="h-4 w-4 rounded border-slate-300 text-zinc-900 accent-zinc-900 focus:ring-zinc-800 cursor-pointer"
                 />
               </label>
             </div>
@@ -482,7 +519,7 @@ export function PrintCenterModal({
                       setLastContentTab('summary');
                       setActiveTab('style');
                     }}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:text-red-800 underline-offset-2 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 underline-offset-2 hover:underline cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
                     <span>Ver vista previa del cuadrante</span>
@@ -499,21 +536,21 @@ export function PrintCenterModal({
                     value={roomSearch}
                     onChange={(e) => setRoomSearch(e.target.value)}
                     placeholder="Filtrar aulas para seleccionar (ej. P0B, P3C, MAGNA...)"
-                    className="w-full pl-8 pr-8 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
+                    className="w-full pl-8 pr-8 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-800 focus:border-transparent"
                   />
                   {roomSearch && (
                     <button
                       type="button"
                       onClick={() => setRoomSearch('')}
                       aria-label="Borrar filtro de aulas"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-xs shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
                   <button
                     type="button"
                     onClick={() => setSelectedRooms(new Set(allRoomCodes))}
@@ -568,7 +605,7 @@ export function PrintCenterModal({
                           <button
                             type="button"
                             onClick={() => toggleWholeBuildingRooms(b)}
-                            className="text-[11px] font-medium text-red-700 hover:text-red-800 cursor-pointer whitespace-nowrap"
+                            className="text-[11px] font-medium text-zinc-700 hover:text-zinc-950 cursor-pointer whitespace-nowrap"
                           >
                             {allInBuildingSelected
                               ? 'Quitar bloque'
@@ -587,13 +624,13 @@ export function PrintCenterModal({
                                 title={`${room.code} · ${room.occupiedSlotCount} franjas ocupadas`}
                                 className={`px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
                                   checked
-                                    ? 'bg-red-50/60 border-red-300 text-slate-900'
+                                    ? 'bg-zinc-100 border-zinc-500 text-slate-900'
                                     : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-600'
                                 }`}
                               >
                                 <span className="inline-flex items-center gap-1.5 min-w-0">
                                   {checked ? (
-                                    <CheckSquare className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                                    <CheckSquare className="w-3.5 h-3.5 text-zinc-900 shrink-0" />
                                   ) : (
                                     <Square className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                                   )}
@@ -602,7 +639,7 @@ export function PrintCenterModal({
                                   </span>
                                 </span>
                                 {room.occupiedSlotCount > 0 && (
-                                  <span className="font-mono tabular-nums text-[10px] text-red-700 shrink-0">
+                                  <span className="font-mono tabular-nums text-[10px] text-zinc-700 shrink-0">
                                     {room.occupiedSlotCount}
                                   </span>
                                 )}
@@ -696,7 +733,7 @@ export function PrintCenterModal({
                             paperSize: e.target.value as PrintPaperSize,
                           })
                         }
-                        className="w-full text-[11px] font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+                        className="w-full text-[11px] font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-zinc-800 cursor-pointer"
                       >
                         <option value="A4">A4</option>
                         <option value="A3">A3 (Gran formato)</option>
@@ -720,7 +757,7 @@ export function PrintCenterModal({
                             marginPreset: e.target.value as PrintMarginPreset,
                           })
                         }
-                        className="w-full text-[11px] font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+                        className="w-full text-[11px] font-medium text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-zinc-800 cursor-pointer"
                       >
                         {(
                           Object.entries(MARGIN_PRESETS) as Array<
@@ -745,7 +782,7 @@ export function PrintCenterModal({
                     >
                       Escala de impresión
                     </label>
-                    <span className="font-mono tabular-nums text-xs font-semibold text-red-700">
+                    <span className="font-mono tabular-nums text-xs font-semibold text-zinc-900">
                       {styleOptions.scalePct}%
                     </span>
                   </div>
@@ -762,7 +799,7 @@ export function PrintCenterModal({
                         scalePct: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-red-600 cursor-pointer"
+                    className="w-full accent-zinc-900 cursor-pointer"
                   />
                   <div className="grid grid-cols-4 gap-1">
                     {SCALE_PRESETS.map((pct) => (
@@ -807,7 +844,7 @@ export function PrintCenterModal({
                           }
                           className={`px-3 py-1.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                             active
-                              ? 'bg-red-50/50 border-red-400 ring-1 ring-red-200'
+                              ? 'bg-zinc-100 border-zinc-500 ring-1 ring-zinc-300'
                               : 'bg-white border-slate-200 hover:bg-slate-50'
                           }`}
                         >
@@ -841,7 +878,7 @@ export function PrintCenterModal({
                     >
                       Tamaño de la letra
                     </label>
-                    <span className="font-mono tabular-nums text-xs font-semibold text-red-700">
+                    <span className="font-mono tabular-nums text-xs font-semibold text-zinc-900">
                       {styleOptions.fontSizePt} pt
                     </span>
                   </div>
@@ -859,7 +896,7 @@ export function PrintCenterModal({
                         fontSizePt: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-red-600 cursor-pointer"
+                    className="w-full accent-zinc-900 cursor-pointer"
                   />
 
                   <div className="grid grid-cols-4 gap-1">
@@ -894,7 +931,7 @@ export function PrintCenterModal({
                     >
                       Tamaño de los cuadros
                     </label>
-                    <span className="font-mono tabular-nums text-xs font-semibold text-red-700">
+                    <span className="font-mono tabular-nums text-xs font-semibold text-zinc-900">
                       {styleOptions.cellHeightPx} px
                     </span>
                   </div>
@@ -912,7 +949,7 @@ export function PrintCenterModal({
                         cellHeightPx: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-red-600 cursor-pointer"
+                    className="w-full accent-zinc-900 cursor-pointer"
                   />
 
                   <div className="grid grid-cols-4 gap-1">
@@ -964,7 +1001,7 @@ export function PrintCenterModal({
                         roomColWidthPx: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-red-600 cursor-pointer"
+                    className="w-full accent-zinc-900 cursor-pointer"
                   />
                 </div>
 
@@ -1047,7 +1084,7 @@ export function PrintCenterModal({
                             showHeader: e.target.checked,
                           })
                         }
-                        className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-zinc-900 accent-zinc-900 focus:ring-zinc-800 cursor-pointer"
                       />
                     </label>
                     <label className="flex items-center justify-between gap-2 text-[11px] text-slate-700 cursor-pointer">
@@ -1061,7 +1098,7 @@ export function PrintCenterModal({
                             showLegend: e.target.checked,
                           })
                         }
-                        className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-zinc-900 accent-zinc-900 focus:ring-zinc-800 cursor-pointer"
                       />
                     </label>
                   </div>
@@ -1074,7 +1111,7 @@ export function PrintCenterModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                      <Eye className="w-3.5 h-3.5 text-red-600" />
+                      <Eye className="w-3.5 h-3.5 text-zinc-800" />
                       <span>Vista previa real</span>
                     </span>
 
@@ -1113,7 +1150,7 @@ export function PrintCenterModal({
                               e.target.value as BuildingId | 'ALL_SELECTED'
                             )
                           }
-                          className="text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+                          className="text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-zinc-800 cursor-pointer"
                         >
                           <option value="ALL_SELECTED">
                             Todos los seleccionados (
@@ -1155,7 +1192,7 @@ export function PrintCenterModal({
                   </div>
                 </div>
 
-                {/* A4 Paper Preview Desk */}
+                {/* Paper Preview Desk */}
                 <div className="bg-slate-200/75 border border-slate-300/80 rounded-xl p-4 overflow-auto max-h-[58vh] lg:max-h-[62vh]">
                   {previewConfig ? (
                     <div
@@ -1202,7 +1239,7 @@ export function PrintCenterModal({
                 <p className="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 px-0.5">
                   <span>
                     Papel, escala, tipografía y cuadros se aplican al imprimir y
-                    al exportar a PDF.
+                    al exportar a PDF/PNG.
                   </span>
                   <span className="font-mono tabular-nums text-slate-600">
                     {styleOptions.paperSize === 'letter'
@@ -1261,7 +1298,7 @@ export function PrintCenterModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -1270,54 +1307,89 @@ export function PrintCenterModal({
               Cancelar
             </button>
             {activeTab === 'style' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (previewConfig) onExecutePrint(previewConfig);
-                }}
-                disabled={!previewConfig}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>
-                  {!previewConfig
-                    ? 'Selecciona zona para imprimir'
-                    : previewConfig.mode === 'custom-summary'
-                      ? `Imprimir sumario (${previewConfig.roomCodes.length})`
-                      : previewConfig.buildingIds.length === 1
-                        ? `Imprimir ${
-                            buildings.find(
-                              (b) => b.id === previewConfig.buildingIds[0]
-                            )?.name ?? '1 bloque'
-                          }`
-                        : `Imprimir ${previewConfig.buildingIds.length} bloques`}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (previewConfig) onDownloadImage(previewConfig);
+                  }}
+                  disabled={!previewConfig}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ImageDown className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Descargar PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (previewConfig) onExecutePrint(previewConfig);
+                  }}
+                  disabled={!previewConfig}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>
+                    {!previewConfig
+                      ? 'Selecciona zona para imprimir'
+                      : previewConfig.mode === 'custom-summary'
+                        ? `Imprimir sumario (${previewConfig.roomCodes.length})`
+                        : previewConfig.buildingIds.length === 1
+                          ? `Imprimir ${
+                              buildings.find(
+                                (b) => b.id === previewConfig.buildingIds[0]
+                              )?.name ?? '1 bloque'
+                            }`
+                          : `Imprimir ${previewConfig.buildingIds.length} bloques`}
+                  </span>
+                </button>
+              </>
             ) : effectivePrintTarget === 'buildings' ? (
-              <button
-                type="button"
-                onClick={handlePrintBuildings}
-                disabled={selectedBuildings.length === 0}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>
-                  Imprimir{' '}
-                  {selectedBuildings.length === 1
-                    ? '1 bloque'
-                    : `${selectedBuildings.length} bloques`}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadBuildings}
+                  disabled={selectedBuildings.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ImageDown className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Descargar PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintBuildings}
+                  disabled={selectedBuildings.length === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>
+                    Imprimir{' '}
+                    {selectedBuildings.length === 1
+                      ? '1 bloque'
+                      : `${selectedBuildings.length} bloques`}
+                  </span>
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={handlePrintSummary}
-                disabled={selectedRooms.size === 0}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Imprimir sumario ({selectedRooms.size})</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadSummary}
+                  disabled={selectedRooms.size === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ImageDown className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Descargar PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintSummary}
+                  disabled={selectedRooms.size === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir sumario ({selectedRooms.size})</span>
+                </button>
+              </>
             )}
           </div>
         </div>

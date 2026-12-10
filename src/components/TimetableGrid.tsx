@@ -5,6 +5,8 @@ import {
   CalendarClock,
   Clock,
   GraduationCap,
+  Highlighter,
+  ImageDown,
   MapPin,
   Printer,
   User,
@@ -25,6 +27,11 @@ import {
   formatWebUntisHeaderDate,
   normalizeSearchText,
 } from '../utils/dateUtils';
+import {
+  CLASS_TONE_DIMMED_SCREEN_CLASS,
+  CLASS_TONE_SCREEN_CLASS,
+  computeRoomSlotVisuals,
+} from '../utils/slotTones';
 
 interface TimetableGridProps {
   building: BuildingSchedule;
@@ -33,7 +40,10 @@ interface TimetableGridProps {
   highlightedSlotIndex: number | null;
   subjectQuery: string;
   teacherQuery: string;
+  onSelectSubject: (subjectName: string) => void;
+  onSelectTeacher: (teacherName: string) => void;
   onPrintBuilding: (buildingId: BuildingId) => void;
+  onDownloadImage: (buildingId: BuildingId) => void | Promise<void>;
 }
 
 interface SelectedCell {
@@ -43,7 +53,6 @@ interface SelectedCell {
   details: PeriodDetail[];
 }
 
-// Client-side cache for fetched daily teacher schedules to avoid duplicate network calls
 const teacherScheduleClientCache = new Map<string, TeacherScheduleResponse>();
 
 function computeFreeWindow(room: RoomDaySchedule, slotIndex: number): {
@@ -74,7 +83,21 @@ function formatDuration(minutes: number): string {
   return `${h} h ${m} min`;
 }
 
-function matchesTeacher(detail: PeriodDetail, normalizedTeacher: string): boolean {
+function matchesSubjectPeriod(
+  detail: PeriodDetail,
+  normalizedSubject: string
+): boolean {
+  if (!normalizedSubject) return false;
+  return (
+    normalizeSearchText(detail.subject).includes(normalizedSubject) ||
+    normalizeSearchText(detail.group).includes(normalizedSubject)
+  );
+}
+
+function matchesTeacherPeriod(
+  detail: PeriodDetail,
+  normalizedTeacher: string
+): boolean {
   if (!normalizedTeacher) return false;
   if (normalizeSearchText(detail.teacher).includes(normalizedTeacher)) return true;
   if (normalizeSearchText(detail.reservedBy).includes(normalizedTeacher)) return true;
@@ -92,7 +115,10 @@ export function TimetableGrid({
   highlightedSlotIndex,
   subjectQuery,
   teacherQuery,
+  onSelectSubject,
+  onSelectTeacher,
   onPrintBuilding,
+  onDownloadImage,
 }: TimetableGridProps) {
   const normalizedSubject = useMemo(
     () => normalizeSearchText(subjectQuery),
@@ -110,6 +136,7 @@ export function TimetableGrid({
     useState<TeacherScheduleResponse | null>(null);
   const [teacherLoading, setTeacherLoading] = useState(false);
   const [teacherError, setTeacherError] = useState<string | null>(null);
+  const [downloadingImage, setDownloadingImage] = useState(false);
 
   useEffect(() => {
     setSelectedCell(null);
@@ -118,7 +145,6 @@ export function TimetableGrid({
     setTeacherError(null);
   }, [dateIso]);
 
-  // Unique teachers across all periods in the clicked cell
   const cellTeachers: TeacherInfo[] = useMemo(() => {
     if (!selectedCell || !selectedCell.occupied) return [];
     const map = new Map<number, TeacherInfo>();
@@ -130,7 +156,6 @@ export function TimetableGrid({
     return Array.from(map.values());
   }, [selectedCell]);
 
-  // Automatically pick the first professor when selecting an occupied cell
   useEffect(() => {
     if (cellTeachers.length > 0) {
       setSelectedTeacherId((prev) =>
@@ -143,7 +168,6 @@ export function TimetableGrid({
     }
   }, [cellTeachers]);
 
-  // Fetch the selected professor's complete live schedule for this day
   useEffect(() => {
     if (!selectedTeacherId) {
       setTeacherSchedule(null);
@@ -206,9 +230,7 @@ export function TimetableGrid({
     return computeFreeWindow(selectedCell.room, selectedCell.slotIndex);
   }, [selectedCell]);
 
-  const roomColWidthClass = building.isSpecial
-    ? 'w-[196px]'
-    : 'w-[118px]';
+  const roomColWidthClass = building.isSpecial ? 'w-[196px]' : 'w-[134px]';
 
   return (
     <section
@@ -228,9 +250,11 @@ export function TimetableGrid({
               {building.subtitle} · {building.rooms.length}{' '}
               {building.isSpecial ? 'espacios' : 'aulas'} · Fuente:
               ehu.webuntis.com
+              {normalizedSubject.length > 0 && ` · Asignatura: ${subjectQuery.trim()}`}
+              {normalizedTeacher.length > 0 && ` · Profesorado: ${teacherQuery.trim()}`}
             </p>
           </div>
-          <div className="print-sheet-title text-right tabular-nums font-semibold text-slate-900">
+          <div className="print-sheet-title text-right font-mono tabular-nums font-semibold text-slate-900">
             {webUntisDateHeader}
           </div>
         </div>
@@ -259,11 +283,11 @@ export function TimetableGrid({
             </div>
           </div>
 
-          {/* Clean architectural occupancy bar */}
+          {/* Clean architectural charcoal occupancy bar */}
           <div className="flex items-center gap-2.5">
-            <div className="w-28 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+            <div className="w-28 h-1.5 bg-slate-200 rounded-full overflow-hidden">
               <div
-                className="h-full bg-red-600 rounded-full transition-all duration-300"
+                className="h-full bg-zinc-800 rounded-full transition-all duration-300"
                 style={{ width: `${occupancyPct}%` }}
               />
             </div>
@@ -274,17 +298,36 @@ export function TimetableGrid({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onPrintBuilding(building.id)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 hover:border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Printer className="w-3.5 h-3.5 text-slate-500" />
-          <span>Imprimir cuadrícula</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={downloadingImage}
+            onClick={async () => {
+              setDownloadingImage(true);
+              try {
+                await onDownloadImage(building.id);
+              } finally {
+                window.setTimeout(() => setDownloadingImage(false), 600);
+              }
+            }}
+            title={`Descargar ${building.name} como imagen PNG`}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 hover:border-slate-400 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ImageDown className="w-3.5 h-3.5 text-slate-600" />
+            <span>{downloadingImage ? 'Descargando...' : 'Descargar imagen'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onPrintBuilding(building.id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 hover:border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5 text-slate-500" />
+            <span>Imprimir cuadrícula</span>
+          </button>
+        </div>
       </div>
 
-      {/* Smoothly Expanding Professor & Schedule Drawer */}
+      {/* Smoothly Expanding Cell & Teacher Inspector Drawer */}
       <AnimatePresence initial={false}>
         {selectedCell && (
           <motion.div
@@ -337,7 +380,7 @@ export function TimetableGrid({
                     <span
                       className={
                         selectedCell.occupied
-                          ? 'font-semibold text-red-700'
+                          ? 'font-semibold text-zinc-900'
                           : 'font-semibold text-emerald-700'
                       }
                     >
@@ -366,20 +409,25 @@ export function TimetableGrid({
 
                     <div className="space-y-3">
                       {selectedCell.details.map((detail) => {
-                        const detailMatchesSubject =
-                          normalizedSubject.length > 0 &&
-                          (normalizeSearchText(detail.subject).includes(
-                            normalizedSubject
-                          ) ||
-                            normalizeSearchText(detail.group).includes(
-                              normalizedSubject
-                            ));
+                        const detailMatchesSubject = matchesSubjectPeriod(
+                          detail,
+                          normalizedSubject
+                        );
+                        const detailMatchesTeacher = matchesTeacherPeriod(
+                          detail,
+                          normalizedTeacher
+                        );
+                        const isExactSubject =
+                          normalizeSearchText(detail.subject) ===
+                            normalizedSubject && normalizedSubject.length > 0;
                         return (
                           <div
-                            key={detail.id}
+                            key={`${detail.id}-${detail.startTime}`}
                             className={`bg-white border rounded-xl p-3.5 space-y-2 ${
                               detailMatchesSubject
                                 ? 'border-emerald-300 ring-1 ring-emerald-200/70'
+                                : detailMatchesTeacher
+                                ? 'border-blue-300 ring-1 ring-blue-200/70'
                                 : 'border-slate-200'
                             }`}
                           >
@@ -389,7 +437,9 @@ export function TimetableGrid({
                                   className={`w-4 h-4 shrink-0 mt-0.5 ${
                                     detailMatchesSubject
                                       ? 'text-emerald-600'
-                                      : 'text-red-600'
+                                      : detailMatchesTeacher
+                                      ? 'text-blue-600'
+                                      : 'text-zinc-700'
                                   }`}
                                 />
                                 <p className="text-sm font-semibold text-slate-900 leading-snug">
@@ -400,76 +450,117 @@ export function TimetableGrid({
                                 className={`font-mono tabular-nums text-xs font-semibold whitespace-nowrap shrink-0 ${
                                   detailMatchesSubject
                                     ? 'text-emerald-700'
-                                    : 'text-red-700'
+                                    : detailMatchesTeacher
+                                    ? 'text-blue-700'
+                                    : 'text-zinc-800'
                                 }`}
                               >
                                 {detail.blockStartLabel} – {detail.blockEndLabel}
                               </span>
                             </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-slate-600">
-                            {detail.teachers.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-slate-600">
+                              {detail.teachers.length > 0 && (
+                                <div className="flex items-start gap-1.5">
+                                  <User className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <div className="min-w-0">
+                                    <span className="text-slate-400 block text-[11px]">
+                                      Profesorado / Responsable
+                                    </span>
+                                    <div className="flex flex-wrap gap-x-1.5 gap-y-0.5">
+                                      {detail.teachers.map((t, i) => (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          onClick={() =>
+                                            onSelectTeacher(
+                                              normalizeSearchText(teacherQuery) ===
+                                                normalizeSearchText(t.fullName)
+                                                ? ''
+                                                : t.fullName
+                                            )
+                                          }
+                                          title="Marcar horario de este profesor en azul"
+                                          className="font-medium text-slate-900 hover:text-blue-700 underline-offset-2 hover:underline text-left cursor-pointer"
+                                        >
+                                          {t.fullName !== t.code
+                                            ? `${t.fullName} (${t.code})`
+                                            : t.code}
+                                          {i < detail.teachers.length - 1 ? ',' : ''}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {detail.group && (
+                                <div className="flex items-start gap-1.5">
+                                  <GraduationCap className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <div className="min-w-0">
+                                    <span className="text-slate-400 block text-[11px]">
+                                      Grupo / Titulación
+                                    </span>
+                                    <span className="text-slate-800">
+                                      {detail.group}
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
+
                               <div className="flex items-start gap-1.5">
-                                <User className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                                 <div className="min-w-0">
                                   <span className="text-slate-400 block text-[11px]">
-                                    Profesorado / Responsable
+                                    Tipo y bloque horario
                                   </span>
-                                  <span className="font-medium text-slate-900">
-                                    {detail.teachers
-                                      .map((t) =>
-                                        t.fullName !== t.code
-                                          ? `${t.fullName} (${t.code})`
-                                          : t.code
-                                      )
-                                      .join(', ')}
+                                  <span className="text-slate-800 font-mono tabular-nums">
+                                    {detail.lessonType} · {detail.blockStartLabel}–
+                                    {detail.blockEndLabel}
                                   </span>
                                 </div>
                               </div>
-                            )}
 
-                            {detail.group && (
-                              <div className="flex items-start gap-1.5">
-                                <GraduationCap className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                                <div className="min-w-0">
-                                  <span className="text-slate-400 block text-[11px]">
-                                    Grupo / Titulación
-                                  </span>
-                                  <span className="text-slate-800">
-                                    {detail.group}
-                                  </span>
+                              {detail.reservedBy && (
+                                <div className="flex items-start gap-1.5">
+                                  <CalendarClock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <div className="min-w-0">
+                                    <span className="text-slate-400 block text-[11px]">
+                                      Gestionado por
+                                    </span>
+                                    <span className="font-mono text-slate-700">
+                                      {detail.reservedBy}
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                            )}
-
-                            <div className="flex items-start gap-1.5">
-                              <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                              <div className="min-w-0">
-                                <span className="text-slate-400 block text-[11px]">
-                                  Tipo y bloque horario
-                                </span>
-                                <span className="text-slate-800 font-mono tabular-nums">
-                                  {detail.lessonType} · {detail.blockStartLabel}–
-                                  {detail.blockEndLabel}
-                                </span>
-                              </div>
+                              )}
                             </div>
 
-                            {detail.reservedBy && (
-                              <div className="flex items-start gap-1.5">
-                                <CalendarClock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                                <div className="min-w-0">
-                                  <span className="text-slate-400 block text-[11px]">
-                                    Gestionado por
+                            {detail.subject && (
+                              <div className="pt-1 flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSelectSubject(
+                                      isExactSubject ? '' : detail.subject
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                                    isExactSubject
+                                      ? 'bg-emerald-700 text-white border-emerald-700'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  <Highlighter className="w-3 h-3" />
+                                  <span>
+                                    {isExactSubject
+                                      ? 'Quitar resalte verde'
+                                      : 'Resaltar asignatura en verde'}
                                   </span>
-                                  <span className="font-mono text-slate-700">
-                                    {detail.reservedBy}
-                                  </span>
-                                </div>
+                                </button>
                               </div>
                             )}
                           </div>
-                        </div>
                         );
                       })}
                     </div>
@@ -479,20 +570,20 @@ export function TimetableGrid({
                   <div className="xl:col-span-6 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-xs font-semibold text-slate-500">
-                        Horario completo del profesor hoy ({webUntisDateHeader})
+                        Horario del profesorado hoy ({webUntisDateHeader})
                       </h3>
 
                       {cellTeachers.length > 1 && (
-                        <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg">
+                        <div className="flex flex-wrap items-center gap-1">
                           {cellTeachers.map((t) => (
                             <button
                               key={t.id}
                               type="button"
                               onClick={() => setSelectedTeacherId(t.id)}
-                              className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                              className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                                 selectedTeacherId === t.id
-                                  ? 'bg-white text-slate-900 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
+                                  ? 'bg-slate-900 text-white'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
                               }`}
                             >
                               {t.fullName}
@@ -514,7 +605,9 @@ export function TimetableGrid({
                           <div className="h-9 w-full bg-slate-100 rounded animate-pulse" />
                         </div>
                       ) : teacherError ? (
-                        <p className="text-xs text-red-700 py-2">{teacherError}</p>
+                        <p className="text-xs text-zinc-700 font-medium py-2">
+                          {teacherError}
+                        </p>
                       ) : teacherSchedule ? (
                         <div className="space-y-2.5">
                           <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-slate-100">
@@ -557,7 +650,7 @@ export function TimetableGrid({
                                     key={`${session.id}-${session.startTime}`}
                                     className={`px-3 py-2 rounded-lg border text-xs transition-colors ${
                                       isCurrentSession
-                                        ? 'bg-red-50/80 border-red-200'
+                                        ? 'bg-zinc-200/80 border-zinc-400'
                                         : 'bg-slate-50/70 border-slate-200/70'
                                     }`}
                                   >
@@ -589,14 +682,8 @@ export function TimetableGrid({
                                         </div>
                                       </div>
 
-                                      <span
-                                        className={`font-mono tabular-nums text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                          isCurrentSession
-                                            ? 'text-red-700'
-                                            : 'text-slate-700'
-                                        }`}
-                                      >
-                                        {session.startLabel} – {session.endLabel}
+                                      <span className="font-mono tabular-nums text-[11px] font-semibold whitespace-nowrap shrink-0 text-slate-700">
+                                        {session.startLabel}–{session.endLabel}
                                       </span>
                                     </div>
                                   </li>
@@ -610,28 +697,29 @@ export function TimetableGrid({
                   </div>
                 </div>
               ) : (
-                freeWindow && (
-                  <div className="pt-3 text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-                    <span className="font-medium text-emerald-700">
-                      Espacio disponible de {freeWindow.startLabel} a{' '}
-                      {freeWindow.endLabel}
-                    </span>
-                    <span className="text-slate-300" aria-hidden="true">
-                      ·
-                    </span>
+                <div className="pt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>
-                      Tramo libre continuo:{' '}
-                      {formatDuration(freeWindow.durationMinutes)}
+                      Espacio disponible sin clases ni reservas registradas en
+                      esta franja.
                     </span>
                   </div>
-                )
+                  {freeWindow && (
+                    <span className="font-mono tabular-nums font-medium text-emerald-800">
+                      Tramo libre continuo: {freeWindow.startLabel} –{' '}
+                      {freeWindow.endLabel} (
+                      {formatDuration(freeWindow.durationMinutes)})
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Timetable Matrix with Red Occupancy Squares */}
+      {/* Timetable Matrix with Gray / Purple / Yellow Class Tones + Green Subject & Blue Teacher Highlights */}
       <div className="timetable-scroll-wrap overflow-x-auto">
         <table className="timetable-table w-full min-w-[820px] border-collapse table-fixed">
           <thead>
@@ -685,11 +773,12 @@ export function TimetableGrid({
           <tbody>
             {building.rooms.map((room) => {
               const isRowActive = selectedCell?.room.code === room.code;
+              const slotVisuals = computeRoomSlotVisuals(room);
               return (
                 <tr
                   key={room.code}
                   className={`group transition-colors ${
-                    isRowActive ? 'bg-red-50/30' : 'hover:bg-slate-50/70'
+                    isRowActive ? 'bg-zinc-100/80' : 'hover:bg-slate-50/70'
                   }`}
                 >
                   <th
@@ -701,7 +790,7 @@ export function TimetableGrid({
                     }
                     className={`timetable-room-col sticky left-0 z-10 border-r border-b border-slate-300 px-3 py-1.5 text-left font-mono tabular-nums text-[11.5px] font-medium whitespace-nowrap transition-colors ${
                       isRowActive
-                        ? 'bg-red-50/60 text-slate-950 font-semibold'
+                        ? 'bg-zinc-200/80 text-slate-950 font-semibold'
                         : 'bg-white group-hover:bg-slate-50 text-slate-700'
                     }`}
                   >
@@ -716,24 +805,23 @@ export function TimetableGrid({
                   </th>
 
                   {TIME_SLOTS.map((slot) => {
-                    const occupied = room.occupiedSlots[slot.index];
-                    const details = room.slotDetails[slot.index] ?? [];
+                    const visual = slotVisuals[slot.index];
+                    const occupied = visual.occupied;
+                    const details = occupied
+                      ? room.slotDetails[slot.index] ?? []
+                      : [];
                     const isSubjectMatch =
                       normalizedSubject.length > 0 &&
                       occupied &&
-                      details.some(
-                        (d) =>
-                          normalizeSearchText(d.subject).includes(
-                            normalizedSubject
-                          ) ||
-                          normalizeSearchText(d.group).includes(
-                            normalizedSubject
-                          )
+                      details.some((d) =>
+                        matchesSubjectPeriod(d, normalizedSubject)
                       );
                     const isTeacherMatch =
                       normalizedTeacher.length > 0 &&
                       occupied &&
-                      details.some((d) => matchesTeacher(d, normalizedTeacher));
+                      details.some((d) =>
+                        matchesTeacherPeriod(d, normalizedTeacher)
+                      );
                     const isSelected =
                       selectedCell?.room.code === room.code &&
                       selectedCell?.slotIndex === slot.index;
@@ -744,7 +832,7 @@ export function TimetableGrid({
                       ? `${room.code} · ${slot.label}–${slot.endLabel}: ${details
                           .map((d) => {
                             const prof = d.teacher ? ` · Prof: ${d.teacher}` : '';
-                            return `${d.subject}${prof}`;
+                            return `${d.subject} (${d.blockStartLabel}–${d.blockEndLabel})${prof}`;
                           })
                           .join(' / ')}`
                       : `${room.code} · ${slot.label}–${slot.endLabel}: Libre`;
@@ -755,13 +843,17 @@ export function TimetableGrid({
                       ? 'timetable-slot-teacher-match bg-blue-600 hover:bg-blue-700 border-blue-700/40'
                       : occupied
                       ? hasActiveSearchHighlight
-                        ? 'timetable-slot-occupied bg-red-500/45 hover:bg-red-600/75 border-red-400/40'
-                        : 'timetable-slot-occupied bg-red-600 hover:bg-red-700 border-red-700/35'
+                        ? CLASS_TONE_DIMMED_SCREEN_CLASS[visual.toneIndex]
+                        : CLASS_TONE_SCREEN_CLASS[visual.toneIndex]
                       : isHighlighted
                       ? 'timetable-slot-free bg-emerald-50/70 hover:bg-emerald-100/70 border-slate-200'
                       : isNow
-                      ? 'timetable-slot-free bg-amber-50/50 hover:bg-amber-100/60 border-slate-200'
+                      ? 'timetable-slot-free bg-zinc-100 hover:bg-zinc-200/80 border-slate-200'
                       : 'timetable-slot-free bg-white hover:bg-slate-100 border-slate-200';
+
+                    const boundaryClass = visual.hasLeftClassBoundary
+                      ? 'timetable-class-boundary border-l-2 border-l-white'
+                      : '';
 
                     return (
                       <td
@@ -779,7 +871,7 @@ export function TimetableGrid({
                           )
                         }
                         title={tooltipTitle}
-                        className={`print-slot-cell h-[28px] border-b border-r last:border-r-0 p-0 cursor-pointer transition-colors ${cellColorClass} ${
+                        className={`print-slot-cell h-[28px] border-b border-r last:border-r-0 p-0 cursor-pointer transition-colors ${cellColorClass} ${boundaryClass} ${
                           isSelected
                             ? 'ring-2 ring-inset ring-slate-950 relative z-[1]'
                             : ''
@@ -810,8 +902,12 @@ export function TimetableGrid({
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-3 h-2.5 bg-red-600 border border-red-700 timetable-slot-occupied" />
-            Franja ocupada
+            <span className="inline-flex items-center border border-slate-400 overflow-hidden">
+              <span className="inline-block w-2 h-2.5 bg-gray-400 timetable-slot-tone-0" />
+              <span className="inline-block w-2 h-2.5 border-l border-white bg-purple-600 timetable-slot-tone-1" />
+              <span className="inline-block w-2 h-2.5 border-l border-white bg-yellow-400 timetable-slot-tone-2" />
+            </span>
+            Clases ocupadas (cambio de color = nueva clase)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-3 h-2.5 bg-white border border-slate-400" />

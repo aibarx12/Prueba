@@ -10,6 +10,11 @@ import {
   DEFAULT_PRINT_STYLE_OPTIONS,
   type PrintStyleOptions,
 } from '../utils/printOptions';
+import {
+  CLASS_TONE_CSS_CLASS,
+  computeRoomSlotVisuals,
+  type SlotVisualMeta,
+} from '../utils/slotTones';
 import type { PrintJobConfig } from './PrintCenterModal';
 
 interface PrintSheetProps {
@@ -62,9 +67,12 @@ export function PrintDocumentContent({
     styleOptions.orientation === 'landscape' ? 'horizontal' : 'vertical'
   } · ${styleOptions.scalePct}%`;
 
-  const renderSlotClass = (room: RoomDaySchedule, slotIdx: number): string => {
-    const occupied = room.occupiedSlots[slotIdx];
-    if (!occupied) return 'timetable-slot-free';
+  const renderSlotClass = (
+    room: RoomDaySchedule,
+    slotIdx: number,
+    visual: SlotVisualMeta
+  ): string => {
+    if (!visual.occupied) return 'timetable-slot-free';
     const details = room.slotDetails[slotIdx] ?? [];
     const subjMatch =
       normalizedSubject.length > 0 &&
@@ -73,9 +81,13 @@ export function PrintDocumentContent({
       normalizedTeacher.length > 0 &&
       details.some((d) => detailMatchesTeacher(d, normalizedTeacher));
 
-    if (subjMatch) return 'timetable-slot-subject-match';
-    if (teachMatch) return 'timetable-slot-teacher-match';
-    return 'timetable-slot-occupied';
+    const boundaryClass = visual.hasLeftClassBoundary
+      ? 'timetable-class-boundary'
+      : '';
+
+    if (subjMatch) return `timetable-slot-subject-match ${boundaryClass}`.trim();
+    if (teachMatch) return `timetable-slot-teacher-match ${boundaryClass}`.trim();
+    return `${CLASS_TONE_CSS_CLASS[visual.toneIndex]} ${boundaryClass}`.trim();
   };
 
   if (config.mode === 'buildings') {
@@ -115,7 +127,7 @@ export function PrintDocumentContent({
                   ehu.webuntis.com
                 </p>
               </div>
-              <div className="print-sheet-title text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+              <div className="print-sheet-title text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                 {dateHeader}
               </div>
             </div>
@@ -152,27 +164,31 @@ export function PrintDocumentContent({
               </tr>
             </thead>
             <tbody>
-              {building.rooms.map((room) => (
-                <tr key={room.code}>
-                  <th
-                    scope="row"
-                    className={`timetable-room-col text-left tabular-nums font-medium text-slate-800 whitespace-nowrap ${
-                      building.isSpecial ? 'timetable-room-col-wide' : ''
-                    }`}
-                  >
-                    {room.code}
-                  </th>
-                  {TIME_SLOTS.map((slot) => (
-                    <td
-                      key={slot.index}
-                      className={`print-slot-cell ${renderSlotClass(
-                        room,
-                        slot.index
-                      )}`}
-                    />
-                  ))}
-                </tr>
-              ))}
+              {building.rooms.map((room) => {
+                const slotVisuals = computeRoomSlotVisuals(room);
+                return (
+                  <tr key={room.code}>
+                    <th
+                      scope="row"
+                      className={`timetable-room-col text-left tabular-nums font-medium text-slate-800 whitespace-nowrap ${
+                        building.isSpecial ? 'timetable-room-col-wide' : ''
+                      }`}
+                    >
+                      {room.code}
+                    </th>
+                    {TIME_SLOTS.map((slot) => (
+                      <td
+                        key={slot.index}
+                        className={`print-slot-cell ${renderSlotClass(
+                          room,
+                          slot.index,
+                          slotVisuals[slot.index]
+                        )}`}
+                      />
+                    ))}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
 
@@ -192,8 +208,12 @@ export function PrintDocumentContent({
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 h-3 border border-red-700 timetable-slot-occupied" />
-                  Franja ocupada
+                  <span className="inline-flex items-center border border-slate-400 overflow-hidden">
+                    <span className="inline-block w-2.5 h-3 timetable-slot-tone-0" />
+                    <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-1" />
+                    <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-2" />
+                  </span>
+                  Clases ocupadas (cambio de color = nueva clase)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
@@ -307,45 +327,47 @@ export function PrintDocumentContent({
               Fuente: ehu.webuntis.com
             </p>
           </div>
-          <div className="print-sheet-title text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+          <div className="print-sheet-title text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
             {dateHeader}
           </div>
         </div>
       )}
 
-        {/* Unified Custom Matrix */}
-        <table className="timetable-table w-full border-collapse table-fixed">
-          <thead>
-            <tr className="bg-slate-50">
+      {/* Unified Custom Matrix */}
+      <table className="timetable-table w-full border-collapse table-fixed">
+        <thead>
+          <tr className="bg-slate-50">
+            <th
+              rowSpan={2}
+              className={`timetable-room-col text-left font-semibold text-slate-700 ${
+                hasSpecialRoom ? 'timetable-room-col-wide' : ''
+              }`}
+            >
+              Aula / Bloque
+            </th>
+            <th
+              colSpan={TIME_SLOTS.length}
+              className="text-center font-semibold text-slate-700 tabular-nums"
+            >
+              {dateHeader}
+            </th>
+          </tr>
+          <tr className="bg-slate-50">
+            {TIME_SLOTS.map((slot) => (
               <th
-                rowSpan={2}
-                className={`timetable-room-col text-left font-semibold text-slate-700 ${
-                  hasSpecialRoom ? 'timetable-room-col-wide' : ''
-                }`}
+                key={slot.index}
+                className="text-center tabular-nums leading-[1.15]"
               >
-                Aula / Bloque
+                <span className="block">{slot.hourStr}</span>
+                <span className="block">{slot.minStr}</span>
               </th>
-              <th
-                colSpan={TIME_SLOTS.length}
-                className="text-center font-semibold text-slate-700 tabular-nums"
-              >
-                {dateHeader}
-              </th>
-            </tr>
-            <tr className="bg-slate-50">
-              {TIME_SLOTS.map((slot) => (
-                <th
-                  key={slot.index}
-                  className="text-center tabular-nums leading-[1.15]"
-                >
-                  <span className="block">{slot.hourStr}</span>
-                  <span className="block">{slot.minStr}</span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {selectedEntries.map(({ buildingName, room }) => (
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {selectedEntries.map(({ buildingName, room }) => {
+            const slotVisuals = computeRoomSlotVisuals(room);
+            return (
               <tr key={room.code}>
                 <th
                   scope="row"
@@ -365,43 +387,49 @@ export function PrintDocumentContent({
                     key={slot.index}
                     className={`print-slot-cell ${renderSlotClass(
                       room,
-                      slot.index
+                      slot.index,
+                      slotVisuals[slot.index]
                     )}`}
                   />
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            );
+          })}
+        </tbody>
+      </table>
 
-        {styleOptions.showLegend && (
-          <div className="print-sheet-subtitle mt-2 flex items-center justify-between text-slate-600">
-            <div className="flex items-center gap-4">
-              {normalizedSubject && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 h-3 border border-emerald-700 timetable-slot-subject-match" />
-                  Asignatura: {subjectQuery}
-                </span>
-              )}
-              {normalizedTeacher && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 h-3 border border-blue-700 timetable-slot-teacher-match" />
-                  Profesorado: {teacherQuery}
-                </span>
-              )}
+      {styleOptions.showLegend && (
+        <div className="print-sheet-subtitle mt-2 flex items-center justify-between text-slate-600">
+          <div className="flex items-center gap-4">
+            {normalizedSubject && (
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-3.5 h-3 border border-red-700 timetable-slot-occupied" />
-                Franja ocupada
+                <span className="inline-block w-3.5 h-3 border border-emerald-700 timetable-slot-subject-match" />
+                Asignatura: {subjectQuery}
               </span>
+            )}
+            {normalizedTeacher && (
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
-                Franja libre
+                <span className="inline-block w-3.5 h-3 border border-blue-700 timetable-slot-teacher-match" />
+                Profesorado: {teacherQuery}
               </span>
-            </div>
-            <span className="tabular-nums">Cuadrante personalizado · Centro 306</span>
+            )}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center border border-slate-400 overflow-hidden">
+                <span className="inline-block w-2.5 h-3 timetable-slot-tone-0" />
+                <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-1" />
+                <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-2" />
+              </span>
+              Clases ocupadas (cambio de color = nueva clase)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
+              Franja libre
+            </span>
           </div>
-        )}
-      </section>
+          <span className="tabular-nums">Cuadrante personalizado · Centro 306</span>
+        </div>
+      )}
+    </section>
   );
 
   if (isPreview) {
@@ -432,4 +460,3 @@ export function PrintSheet(props: PrintSheetProps) {
     </div>
   );
 }
-

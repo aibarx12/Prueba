@@ -12,10 +12,10 @@ import {
 import { SCHOOL_INFO, TIME_SLOTS } from '../shared/rooms';
 import {
   SPANISH_MONTHS,
-  SPANISH_WEEKDAYS_SHORT,
   addDays,
   buildMonthGrid,
   formatSyncTime,
+  getMondayOfIso,
   getNextMondayIso,
   getTodayMadridIso,
   parseIsoParts,
@@ -23,6 +23,7 @@ import {
 
 interface CalendarSidebarProps {
   selectedDate: string;
+  todayIso?: string;
   onSelectDate: (iso: string) => void;
   roomQuery: string;
   onRoomQueryChange: (q: string) => void;
@@ -37,10 +38,12 @@ interface CalendarSidebarProps {
   lastImportTimestamp: number | null;
 }
 
+const WEEKDAY_HEADERS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'] as const;
 const YEAR_OPTIONS = Array.from({ length: 7 }, (_, i) => 2024 + i);
 
 export function CalendarSidebar({
   selectedDate,
+  todayIso: todayIsoProp,
   onSelectDate,
   roomQuery,
   onRoomQueryChange,
@@ -54,7 +57,8 @@ export function CalendarSidebar({
   fetchedAt,
   lastImportTimestamp,
 }: CalendarSidebarProps) {
-  const todayIso = useMemo(() => getTodayMadridIso(), []);
+  const fallbackToday = useMemo(() => getTodayMadridIso(), []);
+  const todayIso = todayIsoProp ?? fallbackToday;
   const selectedParts = useMemo(() => parseIsoParts(selectedDate), [selectedDate]);
 
   const [viewYear, setViewYear] = useState(selectedParts.year);
@@ -68,6 +72,11 @@ export function CalendarSidebar({
   const monthCells = useMemo(
     () => buildMonthGrid(viewYear, viewMonth),
     [viewYear, viewMonth]
+  );
+
+  const activeWeekMonday = useMemo(
+    () => getMondayOfIso(selectedDate),
+    [selectedDate]
   );
 
   const handlePrevMonth = () => {
@@ -105,19 +114,28 @@ export function CalendarSidebar({
   }, [lastImportTimestamp]);
 
   return (
-    <aside className="no-print w-full lg:w-[292px] shrink-0 space-y-5">
-      {/* Interactive Spanish Calendar */}
+    <aside className="no-print w-full lg:w-[276px] shrink-0 space-y-4 lg:sticky lg:top-20">
+      {/* Calendar Card */}
       <section
-        aria-label="Selector de calendario"
+        aria-label="Calendario de fechas"
         className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-4"
       >
         <div className="flex items-center justify-between gap-2 mb-3">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            aria-label="Mes anterior"
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
           <div className="flex items-center gap-1 min-w-0">
             <select
               aria-label="Seleccionar mes"
               value={viewMonth}
               onChange={(e) => setViewMonth(Number(e.target.value))}
-              className="text-sm font-bold text-slate-900 bg-transparent hover:bg-slate-100 rounded-md px-1.5 py-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+              className="text-xs font-bold text-slate-900 bg-transparent hover:bg-slate-100 rounded-md px-1.5 py-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-zinc-800"
             >
               {SPANISH_MONTHS.map((name, idx) => (
                 <option key={name} value={idx + 1}>
@@ -129,7 +147,7 @@ export function CalendarSidebar({
               aria-label="Seleccionar año"
               value={viewYear}
               onChange={(e) => setViewYear(Number(e.target.value))}
-              className="text-sm font-mono tabular-nums font-medium text-slate-500 bg-transparent hover:bg-slate-100 rounded-md px-1.5 py-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+              className="text-xs font-bold font-mono tabular-nums text-slate-700 bg-transparent hover:bg-slate-100 rounded-md px-1 py-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-zinc-800"
             >
               {YEAR_OPTIONS.map((yr) => (
                 <option key={yr} value={yr}>
@@ -139,34 +157,22 @@ export function CalendarSidebar({
             </select>
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={handlePrevMonth}
-              aria-label="Mes anterior"
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleNextMonth}
-              aria-label="Mes siguiente"
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleNextMonth}
+            aria-label="Mes siguiente"
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Weekday Headers */}
-        <div className="grid grid-cols-7 gap-0.5 mb-1 text-center">
-          {SPANISH_WEEKDAYS_SHORT.map((wd, i) => (
+        <div className="grid grid-cols-7 mb-1">
+          {WEEKDAY_HEADERS.map((wd) => (
             <div
               key={wd}
-              className={`text-[11px] font-semibold py-1 ${
-                i >= 5 ? 'text-slate-400' : 'text-slate-500'
-              }`}
+              className="text-center text-[11px] font-semibold text-slate-400 py-1 select-none"
             >
               {wd}
             </div>
@@ -174,26 +180,33 @@ export function CalendarSidebar({
         </div>
 
         {/* 6x7 Day Cells */}
-        <div className="grid grid-cols-7 gap-0.5">
+        <div className="grid grid-cols-7 gap-y-0.5">
           {monthCells.map((cell) => {
             const isSelected = cell.iso === selectedDate;
             const isToday = cell.iso === todayIso;
+            const isInActiveWeek = getMondayOfIso(cell.iso) === activeWeekMonday;
             return (
               <button
                 key={cell.iso}
                 type="button"
                 onClick={() => onSelectDate(cell.iso)}
-                className={`h-8 w-full rounded-lg text-xs font-mono tabular-nums transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 ${
+                aria-pressed={isSelected}
+                aria-label={`Seleccionar ${cell.iso}`}
+                className={[
+                  'h-8 w-full text-xs font-mono tabular-nums transition-colors relative flex items-center justify-center cursor-pointer',
                   isSelected
-                    ? 'bg-red-600 text-white font-semibold shadow-xs'
-                    : isToday
-                    ? 'bg-red-50 text-red-700 font-semibold ring-1 ring-inset ring-red-200 hover:bg-red-100'
+                    ? 'bg-zinc-900 text-white font-semibold rounded-lg z-10 shadow-xs'
+                    : isInActiveWeek
+                    ? 'bg-slate-100 text-slate-900 hover:bg-slate-200 first:rounded-l-lg'
                     : cell.inCurrentMonth
                     ? cell.isWeekend
-                      ? 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-                      : 'text-slate-800 hover:bg-slate-100'
-                    : 'text-slate-300 hover:bg-slate-50 hover:text-slate-500'
-                }`}
+                      ? 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 rounded-lg'
+                      : 'text-slate-700 hover:bg-slate-100 rounded-lg'
+                    : 'text-slate-400 hover:bg-slate-50 rounded-lg',
+                  isToday && !isSelected
+                    ? 'ring-1 ring-inset ring-zinc-800 font-semibold text-zinc-900 rounded-lg'
+                    : '',
+                ].join(' ')}
               >
                 {cell.day}
               </button>
@@ -201,7 +214,7 @@ export function CalendarSidebar({
           })}
         </div>
 
-        {/* Quick Day Shortcuts */}
+        {/* Quick Date Jump Buttons */}
         <div className="mt-3 pt-3 border-t border-slate-100 flex items-center gap-1.5">
           <button
             type="button"
@@ -245,7 +258,7 @@ export function CalendarSidebar({
               onChange={(e) => {
                 if (e.target.value) onSelectDate(e.target.value);
               }}
-              className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-800 focus:border-transparent"
             />
           </div>
         </div>
@@ -265,7 +278,7 @@ export function CalendarSidebar({
                 onRoomQueryChange('');
                 onFreeAtSlotChange(null);
               }}
-              className="text-xs font-medium text-red-700 hover:text-red-800 cursor-pointer whitespace-nowrap"
+              className="text-xs font-medium text-zinc-700 hover:text-zinc-950 cursor-pointer whitespace-nowrap"
             >
               Limpiar
             </button>
@@ -280,7 +293,7 @@ export function CalendarSidebar({
             onChange={(e) => onRoomQueryChange(e.target.value)}
             placeholder="Ej. P0B, P2G, MAGNA, GRADOS..."
             aria-label="Filtrar aula o espacio por código o nombre"
-            className="w-full pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent"
+            className="w-full pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-800 focus:border-transparent"
           />
           {roomQuery && (
             <button
@@ -311,7 +324,7 @@ export function CalendarSidebar({
                   e.target.value === '' ? null : Number(e.target.value)
                 )
               }
-              className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent cursor-pointer"
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-800 focus:border-transparent cursor-pointer"
             >
               <option value="">Todos los espacios (sin filtrar hora)</option>
               {TIME_SLOTS.map((slot) => (
@@ -383,7 +396,7 @@ export function CalendarSidebar({
             type="checkbox"
             checked={autoRefresh}
             onChange={onToggleAutoRefresh}
-            className="h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-600 cursor-pointer"
+            className="h-4 w-4 rounded border-slate-300 text-zinc-900 accent-zinc-900 focus:ring-zinc-800 cursor-pointer"
           />
         </label>
 
