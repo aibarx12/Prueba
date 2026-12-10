@@ -149,7 +149,7 @@
 }
 
 .print-preview-stage .timetable-slot-tone-0 {
-  background-color: #9ca3af;
+  background-color: #d8b4fe;
 }
 
 .print-preview-stage .timetable-slot-tone-1 {
@@ -157,7 +157,7 @@
 }
 
 .print-preview-stage .timetable-slot-tone-2 {
-  background-color: #facc15;
+  background-color: #581c87;
 }
 
 .print-preview-stage .timetable-class-boundary {
@@ -165,7 +165,7 @@
 }
 
 .print-preview-stage .timetable-slot-occupied {
-  background-color: #9ca3af;
+  background-color: #9333ea;
 }
 
 .print-preview-stage .timetable-slot-subject-match {
@@ -309,21 +309,21 @@ html[data-print-color-mode="grayscale"] .print-preview-stage .timetable-slot-tea
     padding: 0 !important;
   }
 
-  .timetable-slot-tone-0,
-  .timetable-slot-occupied {
-    background-color: #9ca3af !important;
+  .timetable-slot-tone-0 {
+    background-color: #d8b4fe !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  .timetable-slot-tone-1 {
+  .timetable-slot-tone-1,
+  .timetable-slot-occupied {
     background-color: #9333ea !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
   .timetable-slot-tone-2 {
-    background-color: #facc15 !important;
+    background-color: #581c87 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

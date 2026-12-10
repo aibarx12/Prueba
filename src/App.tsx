@@ -846,12 +846,12 @@ export default function App() {
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5 text-slate-200">
-                  <span className="inline-flex items-center rounded-[2px] overflow-hidden ring-1 ring-white/35">
-                    <span className="inline-block w-2.5 h-3 bg-gray-400" />
+                  <span className="inline-flex items-center rounded-[2px] overflow-hidden ring-1 ring-white/40">
+                    <span className="inline-block w-2.5 h-3 bg-purple-300" />
                     <span className="inline-block w-2.5 h-3 bg-purple-600 border-l border-white/80" />
-                    <span className="inline-block w-2.5 h-3 bg-yellow-400 border-l border-white/80" />
+                    <span className="inline-block w-2.5 h-3 bg-purple-900 border-l border-white/80" />
                   </span>
-                  Clases (cambio de color = nueva clase)
+                  Clases (cambio de tono = nueva clase)
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-slate-200">
                   <span className="inline-block w-3.5 h-3 rounded-[2px] bg-white border border-slate-400" />

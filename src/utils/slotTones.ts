@@ -13,14 +13,14 @@ export interface SlotVisualMeta {
 }
 
 /**
- * Three distinct class colors (gray, purple, yellow — no black)
+ * Three distinct purple shades (light, medium, deep purple)
  * so consecutive back-to-back classes are immediately distinguishable on screen,
  * in printouts, and in exported PNG images.
  */
 export const CLASS_TONE_HEX: Record<SlotClassTone, string> = {
-  0: '#9ca3af', // Gris
-  1: '#9333ea', // Morado
-  2: '#facc15', // Amarillo
+  0: '#d8b4fe', // Morado claro
+  1: '#9333ea', // Morado medio
+  2: '#581c87', // Morado oscuro
 };
 
 export const CLASS_TONE_GRAYSCALE_HEX: Record<SlotClassTone, string> = {
@@ -36,15 +36,15 @@ export const CLASS_TONE_CSS_CLASS: Record<SlotClassTone, string> = {
 };
 
 export const CLASS_TONE_SCREEN_CLASS: Record<SlotClassTone, string> = {
-  0: 'timetable-slot-tone-0 bg-gray-400 hover:bg-gray-500 border-gray-500/45',
-  1: 'timetable-slot-tone-1 bg-purple-600 hover:bg-purple-700 border-purple-700/45',
-  2: 'timetable-slot-tone-2 bg-yellow-400 hover:bg-yellow-500 border-yellow-500/55',
+  0: 'timetable-slot-tone-0 bg-purple-300 hover:bg-purple-400 border-purple-400/55',
+  1: 'timetable-slot-tone-1 bg-purple-600 hover:bg-purple-700 border-purple-700/50',
+  2: 'timetable-slot-tone-2 bg-purple-900 hover:bg-purple-950 border-purple-950/60',
 };
 
 export const CLASS_TONE_DIMMED_SCREEN_CLASS: Record<SlotClassTone, string> = {
-  0: 'timetable-slot-tone-0 bg-gray-400/40 hover:bg-gray-500/65 border-gray-400/40',
+  0: 'timetable-slot-tone-0 bg-purple-300/45 hover:bg-purple-400/70 border-purple-300/50',
   1: 'timetable-slot-tone-1 bg-purple-600/35 hover:bg-purple-700/60 border-purple-400/40',
-  2: 'timetable-slot-tone-2 bg-yellow-400/40 hover:bg-yellow-500/65 border-yellow-400/45',
+  2: 'timetable-slot-tone-2 bg-purple-900/40 hover:bg-purple-950/65 border-purple-800/40',
 };
 
 function getCanonicalSlotClassKey(

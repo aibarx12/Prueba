@@ -903,11 +903,11 @@ export function TimetableGrid({
           )}
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-flex items-center border border-slate-400 overflow-hidden">
-              <span className="inline-block w-2 h-2.5 bg-gray-400 timetable-slot-tone-0" />
+              <span className="inline-block w-2 h-2.5 bg-purple-300 timetable-slot-tone-0" />
               <span className="inline-block w-2 h-2.5 border-l border-white bg-purple-600 timetable-slot-tone-1" />
-              <span className="inline-block w-2 h-2.5 border-l border-white bg-yellow-400 timetable-slot-tone-2" />
+              <span className="inline-block w-2 h-2.5 border-l border-white bg-purple-900 timetable-slot-tone-2" />
             </span>
-            Clases ocupadas (cambio de color = nueva clase)
+            Clases ocupadas (cambio de tono = nueva clase)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-3 h-2.5 bg-white border border-slate-400" />

@@ -213,7 +213,7 @@ export function PrintDocumentContent({
                     <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-1" />
                     <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-2" />
                   </span>
-                  Clases ocupadas (cambio de color = nueva clase)
+                  Clases ocupadas (cambio de tono = nueva clase)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
@@ -419,7 +419,7 @@ export function PrintDocumentContent({
                 <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-1" />
                 <span className="inline-block w-2.5 h-3 border-l border-white timetable-slot-tone-2" />
               </span>
-              Clases ocupadas (cambio de color = nueva clase)
+              Clases ocupadas (cambio de tono = nueva clase)
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block w-3.5 h-3 bg-white border border-slate-400" />
