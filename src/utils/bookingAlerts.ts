@@ -4,7 +4,7 @@ import {
   type PeriodDetail,
   type TimetableResponse,
 } from '../shared/rooms';
-import { normalizeSearchText } from './dateUtils';
+import { getMadridNowMinutes, getTodayMadridIso, normalizeSearchText } from './dateUtils';
 
 export type BookingSoundPreset = 'campana' | 'timbre' | 'doble' | 'digital';
 
@@ -59,11 +59,19 @@ export interface DetectedBookingAlert {
   resolvedAt?: string | null;
 }
 
+/**
+ * In-memory live session baseline for today's schedule.
+ * Tracks synced rooms, already-occupied slots, already-seen WebUntis period IDs,
+ * and canonical booking keys so pre-existing reservations (booked on earlier days
+ * or before opening the app) NEVER trigger alerts.
+ */
 export interface TodayBookingsBaseline {
   date: string;
+  fetchedAt: string;
   syncedRoomCodes: string[];
+  occupiedSlotsByRoom: Record<string, number[]>;
+  periodIdsByRoom: Record<string, number[]>;
   bookingKeys: string[];
-  updatedAt: string;
 }
 
 export interface BookingAlertPrefs {
@@ -74,9 +82,12 @@ export interface BookingAlertPrefs {
   desktopEnabled: boolean;
 }
 
-const BASELINE_STORAGE_KEY = 'ingenieria306_today_bookings_baseline_v1';
-const INBOX_STORAGE_KEY = 'ingenieria306_booking_inbox_v2';
-const LEGACY_ALERTS_STORAGE_KEY = 'ingenieria306_today_booking_alerts_v1';
+const INBOX_STORAGE_KEY = 'ingenieria306_booking_inbox_v3';
+const LEGACY_KEYS_TO_CLEAN = [
+  'ingenieria306_today_bookings_baseline_v1',
+  'ingenieria306_today_booking_alerts_v1',
+  'ingenieria306_booking_inbox_v2',
+] as const;
 const PREFS_STORAGE_KEY = 'ingenieria306_booking_alert_prefs_v1';
 
 export const DEFAULT_BOOKING_ALERT_PREFS: BookingAlertPrefs = {
@@ -129,29 +140,37 @@ export function buildCanonicalBookingKey(
   const end = (detail.blockEndLabel || detail.endLabel || '').trim();
   const subject = normalizeSearchText(detail.subject || '');
   const group = normalizeSearchText(detail.group || '');
-  const teacher = normalizeSearchText(detail.teacher || '');
-  const lessonType = normalizeSearchText(detail.lessonType || '');
-  return `${dateIso}|${roomCode}|${start}|${end}|${subject}|${group}|${teacher}|${lessonType}`;
+  return `${dateIso}|${roomCode}|${start}|${end}|${subject}|${group}`;
+}
+
+interface ExtractedBookingCandidate
+  extends Omit<DetectedBookingAlert, 'detectedAt' | 'read' | 'resolved' | 'resolvedAt'> {
+  endMinutes: number;
+  periodIds: number[];
 }
 
 interface ExtractedRoomSnapshot {
   roomCode: string;
-  bookings: Map<
-    string,
-    Omit<DetectedBookingAlert, 'detectedAt' | 'read' | 'resolved' | 'resolvedAt'>
-  >;
+  occupiedSlots: number[];
+  periodIds: number[];
+  bookings: Map<string, ExtractedBookingCandidate>;
 }
 
-function extractCleanRoomSnapshots(
+function extractHealthyTodayRoomSnapshots(
   data: TimetableResponse
 ): ExtractedRoomSnapshot[] | null {
-  if (data.staleFallback || data.syncedRooms === 0) {
+  // Only inspect 100% healthy, live, non-fallback snapshots of TODAY (Europe/Madrid)
+  if (
+    data.staleFallback ||
+    data.syncedRooms === 0 ||
+    data.failedRooms > 0 ||
+    data.syncedRooms < data.totalRooms
+  ) {
     return null;
   }
 
-  // If the backend didn't send per-room failure codes while reporting failures,
-  // avoid diffing to guarantee zero false-positive alerts.
-  if (data.failedRooms > 0 && !Array.isArray(data.failedRoomCodes)) {
+  const realToday = getTodayMadridIso();
+  if (data.date !== realToday) {
     return null;
   }
 
@@ -162,24 +181,33 @@ function extractCleanRoomSnapshots(
     for (const room of building.rooms) {
       if (failedSet.has(room.code)) continue;
 
-      const bookings = new Map<
-        string,
-        Omit<
-          DetectedBookingAlert,
-          'detectedAt' | 'read' | 'resolved' | 'resolvedAt'
-        >
-      >();
+      const occupiedSlots: number[] = [];
+      const periodIdSet = new Set<number>();
+      const bookings = new Map<string, ExtractedBookingCandidate>();
 
       for (const slot of TIME_SLOTS) {
+        if (room.occupiedSlots[slot.index]) {
+          occupiedSlots.push(slot.index);
+        }
         const details = room.slotDetails[slot.index];
         if (!details || details.length === 0) continue;
 
         for (const detail of details) {
+          if (typeof detail.id === 'number') {
+            periodIdSet.add(detail.id);
+          }
+
           const key = buildCanonicalBookingKey(data.date, room.code, detail);
           const existing = bookings.get(key);
           if (existing) {
             if (!existing.slotIndices.includes(slot.index)) {
               existing.slotIndices.push(slot.index);
+            }
+            if (
+              typeof detail.id === 'number' &&
+              !existing.periodIds.includes(detail.id)
+            ) {
+              existing.periodIds.push(detail.id);
             }
           } else {
             const startLabel =
@@ -196,18 +224,25 @@ function extractCleanRoomSnapshots(
               startLabel,
               endLabel,
               startMinutes: labelToMinutes(startLabel),
+              endMinutes: labelToMinutes(endLabel),
               subject: detail.subject || 'Reserva / Actividad',
               group: detail.group || '',
               teacher: detail.teacher || '',
               reservedBy: detail.reservedBy || '',
               lessonType: detail.lessonType || '',
               slotIndices: [slot.index],
+              periodIds: typeof detail.id === 'number' ? [detail.id] : [],
             });
           }
         }
       }
 
-      results.push({ roomCode: room.code, bookings });
+      results.push({
+        roomCode: room.code,
+        occupiedSlots,
+        periodIds: Array.from(periodIdSet),
+        bookings,
+      });
     }
   }
 
@@ -215,10 +250,15 @@ function extractCleanRoomSnapshots(
 }
 
 /**
- * Compares a freshly synced timetable for `todayIso` against the previous baseline.
- * - On the first snapshot of the day, builds the baseline silently with zero false alerts.
- * - On subsequent snapshots, reports any booking that newly appeared in a previously synced room.
- * - Accumulates known booking keys across the day so transient hiccups never re-alert.
+ * Strictly detects ONLY brand-new reservations added LIVE on the current day (`todayIso`):
+ * 1. First complete live sync of the session establishes the baseline silently (0 alerts).
+ *    Everything already in WebUntis (booked on previous days or earlier) is recorded as baseline.
+ * 2. Subsequent fresh live syncs (`fetchedAt` changed) only alert when:
+ *    - `data.date` is strictly today (Europe/Madrid)
+ *    - 100% of rooms synced cleanly (0 failed rooms, not staleFallback)
+ *    - The reservation occupies at least one slot that was previously FREE in that room
+ *    - None of its WebUntis period IDs were already present in that room
+ *    - The reservation has not already ended in the past (`endMinutes > nowMinutes`)
  */
 export function diffNewTodayBookings(
   data: TimetableResponse,
@@ -227,20 +267,22 @@ export function diffNewTodayBookings(
   nextBaseline: TodayBookingsBaseline | null;
   newAlerts: DetectedBookingAlert[];
 } {
-  const snapshots = extractCleanRoomSnapshots(data);
+  const snapshots = extractHealthyTodayRoomSnapshots(data);
   if (!snapshots) {
     return { nextBaseline: prevBaseline, newAlerts: [] };
   }
 
-  const nowIso = new Date().toISOString();
-
-  // First snapshot for this day -> establish baseline without firing alerts
+  // First clean live snapshot for today in this session -> build silent baseline (0 alerts)
   if (!prevBaseline || prevBaseline.date !== data.date) {
     const syncedRoomCodes: string[] = [];
+    const occupiedSlotsByRoom: Record<string, number[]> = {};
+    const periodIdsByRoom: Record<string, number[]> = {};
     const bookingKeys: string[] = [];
 
     for (const snap of snapshots) {
       syncedRoomCodes.push(snap.roomCode);
+      occupiedSlotsByRoom[snap.roomCode] = snap.occupiedSlots;
+      periodIdsByRoom[snap.roomCode] = snap.periodIds;
       for (const key of snap.bookings.keys()) {
         bookingKeys.push(key);
       }
@@ -249,39 +291,85 @@ export function diffNewTodayBookings(
     return {
       nextBaseline: {
         date: data.date,
+        fetchedAt: data.fetchedAt,
         syncedRoomCodes,
+        occupiedSlotsByRoom,
+        periodIdsByRoom,
         bookingKeys,
-        updatedAt: nowIso,
       },
       newAlerts: [],
     };
   }
 
+  // Same cached snapshot as before -> nothing changed
+  if (prevBaseline.fetchedAt === data.fetchedAt) {
+    return { nextBaseline: prevBaseline, newAlerts: [] };
+  }
+
+  const nowIso = new Date().toISOString();
+  const nowMinutes = getMadridNowMinutes();
+
   const knownRooms = new Set(prevBaseline.syncedRoomCodes);
   const knownKeys = new Set(prevBaseline.bookingKeys);
+  const nextOccupiedSlotsByRoom: Record<string, number[]> = {
+    ...prevBaseline.occupiedSlotsByRoom,
+  };
+  const nextPeriodIdsByRoom: Record<string, number[]> = {
+    ...prevBaseline.periodIdsByRoom,
+  };
   const newAlerts: DetectedBookingAlert[] = [];
 
   for (const snap of snapshots) {
     const wasRoomBaselined = knownRooms.has(snap.roomCode);
     knownRooms.add(snap.roomCode);
 
+    const prevRoomSlots = new Set(prevBaseline.occupiedSlotsByRoom[snap.roomCode] ?? []);
+    const prevRoomPeriodIds = new Set(prevBaseline.periodIdsByRoom[snap.roomCode] ?? []);
+
+    // Merge into cumulative sets so transient removals never re-alert
+    const mergedSlots = new Set(prevRoomSlots);
+    for (const s of snap.occupiedSlots) mergedSlots.add(s);
+    nextOccupiedSlotsByRoom[snap.roomCode] = Array.from(mergedSlots);
+
+    const mergedPeriodIds = new Set(prevRoomPeriodIds);
+    for (const pid of snap.periodIds) mergedPeriodIds.add(pid);
+    nextPeriodIdsByRoom[snap.roomCode] = Array.from(mergedPeriodIds);
+
     for (const [key, item] of snap.bookings.entries()) {
-      // Check both new date-prefixed key and legacy unprefixed key for seamless upgrade
-      const legacyKey = key.startsWith(`${data.date}|`)
-        ? key.slice(data.date.length + 1)
-        : key;
-      if (!knownKeys.has(key) && !knownKeys.has(legacyKey)) {
-        knownKeys.add(key);
-        if (wasRoomBaselined) {
-          newAlerts.push({
-            ...item,
-            slotIndices: [...item.slotIndices].sort((a, b) => a - b),
-            detectedAt: nowIso,
-            read: false,
-            resolved: false,
-            resolvedAt: null,
-          });
-        }
+      const alreadySeenKey = knownKeys.has(key);
+      knownKeys.add(key);
+
+      if (!wasRoomBaselined || alreadySeenKey) {
+        continue;
+      }
+
+      // Verify at least one slot of this reservation was previously FREE
+      const hasNewlyOccupiedSlot = item.slotIndices.some(
+        (slotIdx) => !prevRoomSlots.has(slotIdx)
+      );
+
+      // Verify none of its WebUntis period IDs were already known on this room
+      const hasAlreadyKnownPeriodId = item.periodIds.some((pid) =>
+        prevRoomPeriodIds.has(pid)
+      );
+
+      // Ignore past reservations that already ended before the current moment
+      const isActiveOrUpcomingToday = item.endMinutes > nowMinutes;
+
+      if (
+        hasNewlyOccupiedSlot &&
+        !hasAlreadyKnownPeriodId &&
+        isActiveOrUpcomingToday
+      ) {
+        const { endMinutes: _endMinutes, periodIds: _periodIds, ...alertBase } = item;
+        newAlerts.push({
+          ...alertBase,
+          slotIndices: [...item.slotIndices].sort((a, b) => a - b),
+          detectedAt: nowIso,
+          read: false,
+          resolved: false,
+          resolvedAt: null,
+        });
       }
     }
   }
@@ -294,51 +382,19 @@ export function diffNewTodayBookings(
   return {
     nextBaseline: {
       date: data.date,
+      fetchedAt: data.fetchedAt,
       syncedRoomCodes: Array.from(knownRooms),
+      occupiedSlotsByRoom: nextOccupiedSlotsByRoom,
+      periodIdsByRoom: nextPeriodIdsByRoom,
       bookingKeys: Array.from(knownKeys),
-      updatedAt: nowIso,
     },
     newAlerts,
   };
 }
 
-export function loadTodayBaseline(todayIso: string): TodayBookingsBaseline | null {
-  try {
-    const raw = window.localStorage.getItem(BASELINE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<TodayBookingsBaseline>;
-    if (
-      parsed &&
-      parsed.date === todayIso &&
-      Array.isArray(parsed.syncedRoomCodes) &&
-      Array.isArray(parsed.bookingKeys)
-    ) {
-      return {
-        date: parsed.date,
-        syncedRoomCodes: parsed.syncedRoomCodes.filter(
-          (v): v is string => typeof v === 'string'
-        ),
-        bookingKeys: parsed.bookingKeys.filter(
-          (v): v is string => typeof v === 'string'
-        ),
-        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
-      };
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return null;
-}
-
-export function saveTodayBaseline(baseline: TodayBookingsBaseline): void {
-  try {
-    window.localStorage.setItem(BASELINE_STORAGE_KEY, JSON.stringify(baseline));
-  } catch {
-    // Ignore quota/private mode errors
-  }
-}
-
-function normalizeInboxAlert(raw: Partial<DetectedBookingAlert>): DetectedBookingAlert | null {
+function normalizeInboxAlert(
+  raw: Partial<DetectedBookingAlert>
+): DetectedBookingAlert | null {
   if (!raw || typeof raw.id !== 'string' || typeof raw.roomCode !== 'string') {
     return null;
   }
@@ -370,41 +426,47 @@ function normalizeInboxAlert(raw: Partial<DetectedBookingAlert>): DetectedBookin
   };
 }
 
-export function loadInboxAlerts(): DetectedBookingAlert[] {
+/**
+ * Loads ONLY today's live-detected inbox entries and cleans up legacy keys
+ * so reservations from previous days never appear in the inbox.
+ */
+export function loadTodayInboxAlerts(todayIso: string): DetectedBookingAlert[] {
   try {
+    for (const legacyKey of LEGACY_KEYS_TO_CLEAN) {
+      window.localStorage.removeItem(legacyKey);
+    }
     const raw = window.localStorage.getItem(INBOX_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed
-          .map((item) => normalizeInboxAlert(item as Partial<DetectedBookingAlert>))
-          .filter((item): item is DetectedBookingAlert => item !== null);
-      }
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as {
+      date?: string;
+      alerts?: Partial<DetectedBookingAlert>[];
+    };
+    if (!parsed || parsed.date !== todayIso || !Array.isArray(parsed.alerts)) {
+      window.localStorage.removeItem(INBOX_STORAGE_KEY);
+      return [];
     }
-
-    // One-time migration from legacy v1 day-scoped alerts
-    const legacyRaw = window.localStorage.getItem(LEGACY_ALERTS_STORAGE_KEY);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw) as {
-        alerts?: Partial<DetectedBookingAlert>[];
-      };
-      if (legacy && Array.isArray(legacy.alerts)) {
-        return legacy.alerts
-          .map((item) => normalizeInboxAlert(item))
-          .filter((item): item is DetectedBookingAlert => item !== null);
-      }
-    }
+    return parsed.alerts
+      .map((item) => normalizeInboxAlert(item))
+      .filter(
+        (item): item is DetectedBookingAlert =>
+          item !== null && item.date === todayIso
+      );
   } catch {
-    // Ignore storage read errors
+    return [];
   }
-  return [];
 }
 
-export function saveInboxAlerts(alerts: DetectedBookingAlert[]): void {
+export function saveTodayInboxAlerts(
+  todayIso: string,
+  alerts: DetectedBookingAlert[]
+): void {
   try {
+    const todayOnly = alerts
+      .filter((a) => a.date === todayIso)
+      .slice(0, 120);
     window.localStorage.setItem(
       INBOX_STORAGE_KEY,
-      JSON.stringify(alerts.slice(0, 120))
+      JSON.stringify({ date: todayIso, alerts: todayOnly })
     );
   } catch {
     // Ignore storage write errors
@@ -534,27 +596,23 @@ export function playNewBookingChime(
 
     switch (preset) {
       case 'timbre':
-        // Classic warm reception ding-dong (E5 -> C5) with soft harmonic
         scheduleNote(659.25, 0, 0.32, 'triangle', 0.95);
         scheduleNote(1318.5, 0, 0.16, 'sine', 0.25);
         scheduleNote(523.25, 0.22, 0.45, 'triangle', 1.0);
         scheduleNote(1046.5, 0.22, 0.22, 'sine', 0.2);
         break;
       case 'doble':
-        // Crisp two-pulse notification (G5 -> G5 -> B5)
         scheduleNote(783.99, 0, 0.12, 'sine', 0.9);
         scheduleNote(783.99, 0.16, 0.12, 'sine', 0.9);
         scheduleNote(987.77, 0.32, 0.26, 'sine', 1.0);
         break;
       case 'digital':
-        // Clean rising triad (C5 -> E5 -> G5)
         scheduleNote(523.25, 0, 0.16, 'triangle', 0.85);
         scheduleNote(659.25, 0.11, 0.18, 'triangle', 0.92);
         scheduleNote(783.99, 0.22, 0.32, 'sine', 1.0);
         break;
       case 'campana':
       default:
-        // Warm ascending bell (D5 -> A5) with subtle overtone
         scheduleNote(587.33, 0, 0.28, 'sine', 0.95);
         scheduleNote(1174.66, 0, 0.15, 'sine', 0.22);
         scheduleNote(880.0, 0.16, 0.38, 'sine', 1.0);

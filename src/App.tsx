@@ -58,12 +58,10 @@ import {
 import {
   diffNewTodayBookings,
   loadAlertPrefs,
-  loadInboxAlerts,
-  loadTodayBaseline,
+  loadTodayInboxAlerts,
   playNewBookingChime,
   saveAlertPrefs,
-  saveInboxAlerts,
-  saveTodayBaseline,
+  saveTodayInboxAlerts,
   sendBrowserBookingNotification,
   unlockAlertAudio,
   type BookingAlertPrefs,
@@ -105,7 +103,7 @@ export default function App() {
     loadAlertPrefs()
   );
   const [inboxAlerts, setInboxAlerts] = useState<DetectedBookingAlert[]>(() =>
-    loadInboxAlerts()
+    loadTodayInboxAlerts(getTodayMadridIso())
   );
   const [activeToastAlerts, setActiveToastAlerts] = useState<
     DetectedBookingAlert[]
@@ -139,8 +137,8 @@ export default function App() {
   }, [alertPrefs]);
 
   useEffect(() => {
-    saveInboxAlerts(inboxAlerts);
-  }, [inboxAlerts]);
+    saveTodayInboxAlerts(todayIso, inboxAlerts);
+  }, [todayIso, inboxAlerts]);
 
   // Desbloquea el contexto de audio con la primera interacción para que el sonido suene en segundo plano
   useEffect(() => {
@@ -166,9 +164,9 @@ export default function App() {
   const todayIsoRef = useRef(todayIso);
   const selectedDateRef = useRef(selectedDate);
   const alertPrefsRef = useRef(alertPrefs);
-  const todayBaselineRef = useRef<TodayBookingsBaseline | null>(
-    loadTodayBaseline(todayIso)
-  );
+  // Referencia en memoria de la sesión actual: se construye con la primera carga completa de hoy
+  // para no disparar nunca avisos de reservas ya existentes de días anteriores.
+  const todayBaselineRef = useRef<TodayBookingsBaseline | null>(null);
   const pendingScrollRoomRef = useRef<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
 
@@ -277,7 +275,6 @@ export default function App() {
 
       if (nextBaseline) {
         todayBaselineRef.current = nextBaseline;
-        saveTodayBaseline(nextBaseline);
       }
 
       if (newAlerts.length === 0) return;
@@ -419,8 +416,9 @@ export default function App() {
 
       if (latestToday !== prevToday) {
         todayIsoRef.current = latestToday;
-        todayBaselineRef.current = loadTodayBaseline(latestToday);
+        todayBaselineRef.current = null;
         setTodayIso(latestToday);
+        setInboxAlerts([]);
         setActiveToastAlerts([]);
         if (selectedDateRef.current === prevToday || isResumingTab) {
           hasDoneInitialSyncRef.current = false;

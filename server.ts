@@ -559,6 +559,7 @@ async function fetchRoomWeekPeriods(
 
   const json = (await res.json()) as {
     data?: {
+      error?: unknown;
       result?: {
         data?: {
           elementPeriods?: Record<string, RawWebUntisPeriod[]>;
@@ -568,15 +569,21 @@ async function fetchRoomWeekPeriods(
     };
   };
 
+  if (json.data?.error) {
+    throw new Error(`WebUntis devolvió error de sesión para aula ${roomMeta.name}`);
+  }
+
   const payload = json.data?.result?.data;
-  if (!payload) return [];
+  if (!payload || typeof payload.elementPeriods !== 'object' || payload.elementPeriods === null) {
+    throw new Error(`Respuesta incompleta de WebUntis para aula ${roomMeta.name}`);
+  }
 
   const elementLookup = new Map<string, RawWebUntisElement>();
   for (const el of payload.elements ?? []) {
     elementLookup.set(`${el.type}:${el.id}`, el);
   }
 
-  const rawPeriods = payload.elementPeriods?.[String(roomMeta.id)] ?? [];
+  const rawPeriods = payload.elementPeriods[String(roomMeta.id)] ?? [];
   const parsed: ParsedRoomPeriod[] = [];
 
   for (const p of rawPeriods) {

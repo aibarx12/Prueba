@@ -440,9 +440,9 @@ export function BookingInboxModal({
               </p>
               <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
                 {alerts.length === 0
-                  ? 'Cuando entre una reserva nueva en WebUntis para el día actual, sonará el tono configurado y la entrada quedará guardada aquí con su fecha y hora.'
+                  ? 'Solo se registran las nuevas aulas que se reserven en directo durante el día de hoy (no se avisa de reservas ya existentes de días anteriores). Cuando entre una nueva reserva, sonará el tono elegido y aparecerá aquí con su fecha y hora.'
                   : filter === 'pending'
-                  ? 'Todas las reservas recibidas están marcadas como resueltas. Puedes eliminarlas con «Eliminar resueltas».'
+                  ? 'Todas las reservas recibidas hoy están marcadas como resueltas. Puedes eliminarlas con «Eliminar resueltas».'
                   : 'Marca cualquier entrada como resuelta para poder archivarla o eliminarla del buzón.'}
               </p>
             </div>
